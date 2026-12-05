@@ -1,0 +1,9 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+name: zephyr_midi
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .

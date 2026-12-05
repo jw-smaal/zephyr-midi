@@ -1,0 +1,10 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+if(ZEPHYR_BASE)
+  zephyr_include_directories(include)
+  zephyr_syscall_include_directories(include)
+
+  add_subdirectory(lib/midi1)
+  add_subdirectory(drivers/midi)
+endif()

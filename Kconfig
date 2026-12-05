@@ -1,0 +1,9 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+menu "MIDI Support"
+
+rsource "lib/midi1/Kconfig"
+rsource "drivers/midi/Kconfig"
+
+endmenu
