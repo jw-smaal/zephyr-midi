@@ -1,0 +1,13 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  audio.midi.msg:
+    tags:
+      - audio
+      - midi
+    platform_allow:
+      - qemu_cortex_m3
+      - native_sim
+    integration_platforms:
+      - qemu_cortex_m3

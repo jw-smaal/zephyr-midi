@@ -3,8 +3,23 @@
 
 tests:
   midi.drivers.midi_uart:
-    tags: midi
+    tags:
+      - midi
     platform_allow:
       - qemu_cortex_m3
       - qemu_cortex_m0
       - native_sim
+    integration_platforms:
+      - qemu_cortex_m3
+
+  midi.drivers.midi_uart.rx_thread:
+    tags:
+      - midi
+    platform_allow:
+      - qemu_cortex_m3
+      - qemu_cortex_m0
+      - native_sim
+    integration_platforms:
+      - qemu_cortex_m3
+    extra_configs:
+      - CONFIG_MIDI_UART_RX_THREAD=y

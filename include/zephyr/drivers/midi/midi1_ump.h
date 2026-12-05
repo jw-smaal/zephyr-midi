@@ -5,12 +5,12 @@
 
 /**
  * @file midi1_ump.h
- * @brief MIDI 1.0 UMP support.
+ * @brief MIDI 1.0 UMP serial byte-stream translation support.
  *
  * Provides a transport-independent stateful parser (MIDI 1.0 wire bytes to
  * ``struct midi_ump``) and encoder (``struct midi_ump`` to MIDI 1.0 wire
- * bytes), together with inline helpers built directly on Zephyr's
- * ``<zephyr/audio/midi.h>`` definitions.
+ * bytes), reusing message constructors and SysEx7 helpers from
+ * ``<zephyr/audio/midi_msg.h>``.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
  * @date 2026-12-05
@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include <zephyr/audio/midi.h>
+#include <zephyr/audio/midi_msg.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,18 +37,15 @@ extern "C" {
  */
 
 /** @brief Bit 7 mask identifying a MIDI 1.0 status byte. */
-#define MIDI1_STATUS_BIT    0x80U
+#define MIDI1_STATUS_BIT     0x80U
 /** @brief 7-bit mask for MIDI 1.0 data bytes. */
-#define MIDI1_DATA_MASK     0x7FU
+#define MIDI1_DATA_MASK      MIDI_MSG_DATA_MASK
 /** @brief Low-nibble mask for MIDI 1.0 channel numbers (0 to 15). */
-#define MIDI1_CHANNEL_MASK  0x0FU
+#define MIDI1_CHANNEL_MASK   0x0FU
 /** @brief High-nibble mask for MIDI 1.0 channel voice commands. */
-#define MIDI1_COMMAND_MASK  0xF0U
+#define MIDI1_COMMAND_MASK   0xF0U
 /** @brief Bit shift for the command nibble in a MIDI 1.0 status byte. */
-#define MIDI1_COMMAND_SHIFT 4U
-/** @brief Low-nibble mask for UMP group numbers (0 to 15). */
-#define MIDI1_GROUP_MASK    0x0FU
-
+#define MIDI1_COMMAND_SHIFT  4U
 /** @brief Lowest System Common status byte (0xF0). */
 #define MIDI1_SYS_COMMON_MIN 0xF0U
 /** @brief System Exclusive start byte (SOX). */
@@ -55,19 +53,8 @@ extern "C" {
 /** @brief System Exclusive end byte (EOX). */
 #define MIDI1_SYSEX_END      0xF7U
 /** @brief Lowest System Real-Time status byte (0xF8). */
-#define MIDI1_REALTIME_MIN   0xF8U
+#define MIDI1_REALTIME_MIN   MIDI_MSG_REALTIME_MIN
 
-/** @brief Bit mask for 14-bit MIDI 1.0 values (Pitch Bend, Song Position). */
-#define MIDI1_DATA_14BIT_MASK   0x3FFFU
-/** @brief Bit shift separating 7-bit LSB and MSB in 14-bit MIDI values. */
-#define MIDI1_DATA_14BIT_SHIFT  7U
-/** @brief Centre value for 14-bit MIDI Pitch Bend. */
-#define MIDI1_PITCH_BEND_CENTER 0x2000U
-/** @brief Maximum value for 14-bit MIDI Pitch Bend. */
-#define MIDI1_PITCH_BEND_MAX    0x3FFFU
-
-/** @brief Maximum number of payload bytes carried in one UMP SysEx7 packet. */
-#define MIDI1_SYSEX7_MAX_BYTES 6U
 /**
  * @brief Maximum number of MIDI 1.0 wire bytes produced from a single UMP.
  *
@@ -75,241 +62,6 @@ extern "C" {
  * EOX (0xF7), totalling 8 bytes.
  */
 #define MIDI1_UMP_TX_MAX_BYTES 8U
-
-/**
- * @name UMP SysEx7 (MT=3) status field values
- * @see ump112: 7.5.1 System Exclusive 7-Bit Messages
- * @{
- */
-/** @brief Complete SysEx7 message in one 64-bit UMP packet. */
-#define MIDI1_UMP_SYSEX7_COMPLETE 0x00U
-/** @brief First packet of a multi-packet SysEx7 message. */
-#define MIDI1_UMP_SYSEX7_START    0x01U
-/** @brief Intermediate packet of a multi-packet SysEx7 message. */
-#define MIDI1_UMP_SYSEX7_CONTINUE 0x02U
-/** @brief Final packet of a multi-packet SysEx7 message. */
-#define MIDI1_UMP_SYSEX7_END      0x03U
-/** @} */
-
-/**
- * @brief Extract the SysEx7 status nibble from a 64-bit Data UMP (MT=3).
- *
- * @param ump Universal MIDI Packet with ``UMP_MT(ump) == UMP_MT_DATA_64``.
- * @return Status code (``MIDI1_UMP_SYSEX7_*``).
- */
-#define MIDI1_UMP_SYSEX7_STATUS(ump) (((ump).data[0] >> 20U) & 0x0FU)
-
-/**
- * @brief Extract the payload byte count from a 64-bit Data UMP (MT=3).
- *
- * @param ump Universal MIDI Packet with ``UMP_MT(ump) == UMP_MT_DATA_64``.
- * @return Number of valid payload bytes (0 to 6).
- */
-#define MIDI1_UMP_SYSEX7_NUM_BYTES(ump) (((ump).data[0] >> 16U) & 0x0FU)
-
-/**
- * @brief Decode a 14-bit MIDI value from 7-bit LSB and MSB bytes.
- *
- * @param lsb Least significant 7-bit data byte.
- * @param msb Most significant 7-bit data byte.
- * @return Combined 14-bit value (0 to 16383).
- */
-static inline uint16_t midi1_ump_14bit_decode(uint8_t lsb, uint8_t msb)
-{
-	return (uint16_t)(((uint16_t)(msb & MIDI1_DATA_MASK) << MIDI1_DATA_14BIT_SHIFT) |
-			  (uint16_t)(lsb & MIDI1_DATA_MASK));
-}
-
-/**
- * @brief Build a MIDI 1.0 Note On UMP (MT=2).
- *
- * @param group    UMP group (0 to 15).
- * @param channel  MIDI channel (0 to 15).
- * @param key      MIDI note number (0 to 127).
- * @param velocity Note velocity (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_note_on(uint8_t group, uint8_t channel, uint8_t key,
-						uint8_t velocity)
-{
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_NOTE_ON, channel, key, velocity);
-}
-
-/**
- * @brief Build a MIDI 1.0 Note Off UMP (MT=2).
- *
- * @param group    UMP group (0 to 15).
- * @param channel  MIDI channel (0 to 15).
- * @param key      MIDI note number (0 to 127).
- * @param velocity Release velocity (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_note_off(uint8_t group, uint8_t channel, uint8_t key,
-						 uint8_t velocity)
-{
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_NOTE_OFF, channel, key, velocity);
-}
-
-/**
- * @brief Build a MIDI 1.0 Polyphonic Key Pressure (Aftertouch) UMP (MT=2).
- *
- * @param group    UMP group (0 to 15).
- * @param channel  MIDI channel (0 to 15).
- * @param key      MIDI note number (0 to 127).
- * @param pressure Pressure value (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_poly_aftertouch(uint8_t group, uint8_t channel, uint8_t key,
-							uint8_t pressure)
-{
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_AFTERTOUCH, channel, key, pressure);
-}
-
-/**
- * @brief Build a MIDI 1.0 Control Change UMP (MT=2).
- *
- * @param group      UMP group (0 to 15).
- * @param channel    MIDI channel (0 to 15).
- * @param controller Controller number (0 to 127).
- * @param value      Controller value (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_control_change(uint8_t group, uint8_t channel,
-						       uint8_t controller, uint8_t value)
-{
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_CONTROL_CHANGE, channel, controller, value);
-}
-
-/**
- * @brief Build a MIDI 1.0 Program Change UMP (MT=2).
- *
- * @param group   UMP group (0 to 15).
- * @param channel MIDI channel (0 to 15).
- * @param program Program number (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_program_change(uint8_t group, uint8_t channel,
-						       uint8_t program)
-{
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_PROGRAM_CHANGE, channel, program, 0U);
-}
-
-/**
- * @brief Build a MIDI 1.0 Channel Pressure (Aftertouch) UMP (MT=2).
- *
- * @param group    UMP group (0 to 15).
- * @param channel  MIDI channel (0 to 15).
- * @param pressure Pressure value (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_channel_aftertouch(uint8_t group, uint8_t channel,
-							   uint8_t pressure)
-{
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_CHAN_AFTERTOUCH, channel, pressure, 0U);
-}
-
-/**
- * @brief Build a MIDI 1.0 Pitch Bend UMP (MT=2).
- *
- * @param group   UMP group (0 to 15).
- * @param channel MIDI channel (0 to 15).
- * @param value   14-bit pitch bend value (0 to 16383, centre 8192).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_pitch_bend(uint8_t group, uint8_t channel, uint16_t value)
-{
-	uint8_t lsb = (uint8_t)(value & MIDI1_DATA_MASK);
-	uint8_t msb = (uint8_t)((value >> MIDI1_DATA_14BIT_SHIFT) & MIDI1_DATA_MASK);
-
-	return UMP_MIDI1_CHANNEL_VOICE(group, UMP_MIDI_PITCH_BEND, channel, lsb, msb);
-}
-
-/**
- * @brief Build a MIDI Time Code Quarter Frame UMP (MT=1).
- *
- * @param group UMP group (0 to 15).
- * @param data  7-bit MTC payload byte.
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_mtc_quarter_frame(uint8_t group, uint8_t data)
-{
-	return UMP_SYS_RT_COMMON(group, UMP_SYS_MIDI_TIME_CODE, data, 0U);
-}
-
-/**
- * @brief Build a Song Position Pointer UMP (MT=1).
- *
- * @param group    UMP group (0 to 15).
- * @param position 14-bit MIDI beat position (0 to 16383).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_song_position(uint8_t group, uint16_t position)
-{
-	uint8_t lsb = (uint8_t)(position & MIDI1_DATA_MASK);
-	uint8_t msb = (uint8_t)((position >> MIDI1_DATA_14BIT_SHIFT) & MIDI1_DATA_MASK);
-
-	return UMP_SYS_RT_COMMON(group, UMP_SYS_SONG_POSITION, lsb, msb);
-}
-
-/**
- * @brief Build a Song Select UMP (MT=1).
- *
- * @param group UMP group (0 to 15).
- * @param song  Song number (0 to 127).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_song_select(uint8_t group, uint8_t song)
-{
-	return UMP_SYS_RT_COMMON(group, UMP_SYS_SONG_SELECT, song, 0U);
-}
-
-/**
- * @brief Build a Tune Request UMP (MT=1).
- *
- * @param group UMP group (0 to 15).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_tune_request(uint8_t group)
-{
-	return UMP_SYS_RT_COMMON(group, UMP_SYS_TUNE_REQUEST, 0U, 0U);
-}
-
-/**
- * @brief Build a System Real-Time UMP (MT=1).
- *
- * @param group  UMP group (0 to 15).
- * @param status Real-time status byte (``UMP_SYS_TIMING_CLOCK``, etc.).
- * @return Encoded Universal MIDI Packet.
- */
-static inline struct midi_ump midi1_ump_realtime(uint8_t group, uint8_t status)
-{
-	return UMP_SYS_RT_COMMON(group, status, 0U, 0U);
-}
-
-/**
- * @brief Pack up to 6 SysEx payload bytes into a 64-bit Data UMP (MT=3).
- *
- * @param group   UMP group (0 to 15).
- * @param status  SysEx7 framing status (``MIDI1_UMP_SYSEX7_*``).
- * @param count   Number of payload bytes to pack (0 to 6; values above 6 are
- *                clamped to 6).
- * @param payload Pointer to payload bytes (may be NULL when ``count == 0``).
- * @return Encoded 64-bit Universal MIDI Packet.
- */
-struct midi_ump midi1_ump_sysex7_pack(uint8_t group, uint8_t status, uint8_t count,
-				      const uint8_t *payload);
-
-/**
- * @brief Unpack payload bytes from a 64-bit SysEx7 Data UMP (MT=3).
- *
- * @param ump      Universal MIDI Packet with ``UMP_MT(ump) == UMP_MT_DATA_64``.
- * @param buf      Destination buffer for payload bytes.
- * @param buf_size Capacity of ``buf`` in bytes.
- * @return Number of unpacked bytes (0 to 6), or negative errno on error:
- *         ``-EINVAL`` if ``ump`` is not a valid SysEx7 packet or ``buf`` is NULL,
- *         ``-ENOBUFS`` if ``buf_size`` is smaller than the packet byte count.
- */
-int midi1_ump_sysex7_unpack(const struct midi_ump ump, uint8_t *buf, size_t buf_size);
 
 /**
  * @brief Stateful MIDI 1.0 byte-stream receiver (wire bytes to UMP).
@@ -332,7 +84,7 @@ struct midi1_ump_rx {
 	/** @brief True once a SysEx7 START packet has been emitted. */
 	bool sysex_started;
 	/** @brief Accumulation buffer for up to 6 SysEx payload bytes. */
-	uint8_t sysex_buf[MIDI1_SYSEX7_MAX_BYTES];
+	uint8_t sysex_buf[MIDI_MSG_SYSEX7_MAX_BYTES];
 	/** @brief Number of valid bytes stored in ``sysex_buf``. */
 	uint8_t sysex_count;
 };

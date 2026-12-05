@@ -3,6 +3,7 @@
 
 config MIDI1_UMP
 	bool "MIDI 1.0 UMP support"
+	select MIDI_MSG
 	help
 	  Enable the transport-independent MIDI 1.0 wire-format to Universal
 	  MIDI Packet (UMP) parser and encoder library.

@@ -3,6 +3,7 @@
 
 menu "MIDI Support"
 
+rsource "lib/midi_msg/Kconfig"
 rsource "lib/midi1/Kconfig"
 rsource "drivers/midi/Kconfig"
 

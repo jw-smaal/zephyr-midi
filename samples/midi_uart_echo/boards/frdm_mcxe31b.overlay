@@ -1,0 +1,26 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxe31b.overlay
+ * @brief Devicetree overlay for MIDI UART echo sample on NXP FRDM-MCXE31B.
+ *
+ * Binds midi0 to LPUART2 (PTA8 RX / PTA9 TX on Arduino header D0/D1) at
+ * 31250 baud. The board console remains on LPUART5 (PTE3/PTE14, 115200 baud).
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-05
+ */
+
+&lpuart_2 {
+	status = "okay";
+	current-speed = <31250>;
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+		status = "okay";
+	};
+};

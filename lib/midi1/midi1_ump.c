@@ -5,7 +5,7 @@
 
 /**
  * @file midi1_ump.c
- * @brief MIDI 1.0 UMP support implementation.
+ * @brief MIDI 1.0 UMP serial byte-stream translation implementation.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
  * @date 2026-12-05
@@ -52,101 +52,6 @@ static void clear_sysex_rx_state(struct midi1_ump_rx *rx)
 	rx->sysex_count = 0U;
 }
 
-struct midi_ump midi1_ump_sysex7_pack(uint8_t group, uint8_t status, uint8_t count,
-				      const uint8_t *payload)
-{
-	struct midi_ump ump;
-
-	memset(&ump, 0, sizeof(ump));
-
-	if (count > MIDI1_SYSEX7_MAX_BYTES) {
-		count = MIDI1_SYSEX7_MAX_BYTES;
-	}
-
-	if (payload == NULL) {
-		count = 0U;
-	}
-
-	ump.data[0] = ((uint32_t)UMP_MT_DATA_64 << 28U) |
-		      ((uint32_t)(group & MIDI1_GROUP_MASK) << 24U) |
-		      ((uint32_t)(status & 0x0FU) << 20U) | ((uint32_t)(count & 0x0FU) << 16U);
-
-	if (count >= 1U) {
-		ump.data[0] |= (uint32_t)(payload[0] & MIDI1_DATA_MASK) << 8U;
-	}
-	if (count >= 2U) {
-		ump.data[0] |= (uint32_t)(payload[1] & MIDI1_DATA_MASK);
-	}
-	if (count >= 3U) {
-		ump.data[1] |= (uint32_t)(payload[2] & MIDI1_DATA_MASK) << 24U;
-	}
-	if (count >= 4U) {
-		ump.data[1] |= (uint32_t)(payload[3] & MIDI1_DATA_MASK) << 16U;
-	}
-	if (count >= 5U) {
-		ump.data[1] |= (uint32_t)(payload[4] & MIDI1_DATA_MASK) << 8U;
-	}
-	if (count >= 6U) {
-		ump.data[1] |= (uint32_t)(payload[5] & MIDI1_DATA_MASK);
-	}
-
-	return ump;
-}
-
-int midi1_ump_sysex7_unpack(const struct midi_ump ump, uint8_t *buf, size_t buf_size)
-{
-	uint8_t status;
-	uint8_t count;
-
-	if (UMP_MT(ump) != UMP_MT_DATA_64) {
-		return -EINVAL;
-	}
-
-	status = (uint8_t)MIDI1_UMP_SYSEX7_STATUS(ump);
-	if (status != MIDI1_UMP_SYSEX7_COMPLETE && status != MIDI1_UMP_SYSEX7_START &&
-	    status != MIDI1_UMP_SYSEX7_CONTINUE && status != MIDI1_UMP_SYSEX7_END) {
-		return -EINVAL;
-	}
-
-	count = (uint8_t)MIDI1_UMP_SYSEX7_NUM_BYTES(ump);
-	if (count > MIDI1_SYSEX7_MAX_BYTES) {
-		return -EINVAL;
-	}
-
-	if (count == 0U) {
-		return 0;
-	}
-
-	if (buf == NULL) {
-		return -EINVAL;
-	}
-
-	if (buf_size < count) {
-		return -ENOBUFS;
-	}
-
-	if (count >= 1U) {
-		buf[0] = (uint8_t)((ump.data[0] >> 8U) & MIDI1_DATA_MASK);
-	}
-	if (count >= 2U) {
-		buf[1] = (uint8_t)(ump.data[0] & MIDI1_DATA_MASK);
-	}
-	if (count >= 3U) {
-		buf[2] = (uint8_t)((ump.data[1] >> 24U) & MIDI1_DATA_MASK);
-	}
-	if (count >= 4U) {
-		buf[3] = (uint8_t)((ump.data[1] >> 16U) & MIDI1_DATA_MASK);
-	}
-	if (count >= 5U) {
-		buf[4] = (uint8_t)((ump.data[1] >> 8U) & MIDI1_DATA_MASK);
-	}
-	if (count >= 6U) {
-		buf[5] = (uint8_t)(ump.data[1] & MIDI1_DATA_MASK);
-	}
-
-	return (int)count;
-}
-
 int midi1_ump_rx_init(struct midi1_ump_rx *rx, uint8_t group, bool convert_note_on_vel0)
 {
 	if (rx == NULL) {
@@ -154,7 +59,7 @@ int midi1_ump_rx_init(struct midi1_ump_rx *rx, uint8_t group, bool convert_note_
 	}
 
 	memset(rx, 0, sizeof(*rx));
-	rx->group = group & MIDI1_GROUP_MASK;
+	rx->group = group & MIDI_MSG_GROUP_MASK;
 	rx->convert_note_on_vel0 = convert_note_on_vel0;
 
 	return 0;
@@ -197,12 +102,12 @@ static int handle_rx_status_byte(struct midi1_ump_rx *rx, uint8_t byte, struct m
 
 		if (was_in_sysex) {
 			if (rx->sysex_started) {
-				sysex_status = MIDI1_UMP_SYSEX7_END;
+				sysex_status = MIDI_MSG_SYSEX7_END;
 			} else {
-				sysex_status = MIDI1_UMP_SYSEX7_COMPLETE;
+				sysex_status = MIDI_MSG_SYSEX7_COMPLETE;
 			}
-			*out = midi1_ump_sysex7_pack(rx->group, sysex_status, rx->sysex_count,
-						     rx->sysex_buf);
+			*out = midi_msg_sysex7_pack(rx->group, sysex_status, rx->sysex_count,
+						    rx->sysex_buf);
 			clear_sysex_rx_state(rx);
 			return 1;
 		}
@@ -223,7 +128,7 @@ static int handle_rx_status_byte(struct midi1_ump_rx *rx, uint8_t byte, struct m
 	rx->expected_len = 0U;
 
 	if (byte < MIDI1_SYS_COMMON_MIN) {
-		uint8_t cmd = (uint8_t)((byte >> MIDI1_COMMAND_SHIFT) & 0x0FU);
+		uint8_t cmd = (uint8_t)((byte >> MIDI1_COMMAND_SHIFT) & MIDI_MSG_NIBBLE_MASK);
 
 		rx->running_status = byte;
 		rx->expected_len = channel_voice_data_len(cmd);
@@ -270,17 +175,17 @@ static int handle_rx_sysex_data(struct midi1_ump_rx *rx, uint8_t byte, struct mi
 	 * a 6-byte SysEx emits a single COMPLETE packet on 0xF7 rather than a
 	 * START followed by an empty END packet.
 	 */
-	if (rx->sysex_count == MIDI1_SYSEX7_MAX_BYTES) {
+	if (rx->sysex_count == MIDI_MSG_SYSEX7_MAX_BYTES) {
 		uint8_t sysex_status;
 
 		if (rx->sysex_started) {
-			sysex_status = MIDI1_UMP_SYSEX7_CONTINUE;
+			sysex_status = MIDI_MSG_SYSEX7_CONTINUE;
 		} else {
-			sysex_status = MIDI1_UMP_SYSEX7_START;
+			sysex_status = MIDI_MSG_SYSEX7_START;
 		}
 
-		*out = midi1_ump_sysex7_pack(rx->group, sysex_status, rx->sysex_count,
-					     rx->sysex_buf);
+		*out = midi_msg_sysex7_pack(rx->group, sysex_status, rx->sysex_count,
+					    rx->sysex_buf);
 		rx->sysex_started = true;
 		rx->sysex_count = 0U;
 		emitted = 1;
@@ -334,7 +239,7 @@ int midi1_ump_rx_byte(struct midi1_ump_rx *rx, uint8_t byte, struct midi_ump *ou
 		return 1;
 	}
 
-	uint8_t cmd = (uint8_t)((rx->running_status >> MIDI1_COMMAND_SHIFT) & 0x0FU);
+	uint8_t cmd = (uint8_t)((rx->running_status >> MIDI1_COMMAND_SHIFT) & MIDI_MSG_NIBBLE_MASK);
 	uint8_t channel = rx->running_status & MIDI1_CHANNEL_MASK;
 	uint8_t p1 = rx->data_bytes[0];
 	uint8_t p2 = 0U;
@@ -517,8 +422,8 @@ static int encode_channel_voice(struct midi1_ump_tx *tx, const struct midi_ump u
 static int encode_sysex7(struct midi1_ump_tx *tx, const struct midi_ump ump, uint8_t *buf,
 			 size_t buf_size, bool *is_realtime)
 {
-	uint8_t sysex_status = (uint8_t)MIDI1_UMP_SYSEX7_STATUS(ump);
-	uint8_t payload[MIDI1_SYSEX7_MAX_BYTES];
+	uint8_t sysex_status = (uint8_t)MIDI_MSG_SYSEX7_STATUS(ump);
+	uint8_t payload[MIDI_MSG_SYSEX7_MAX_BYTES];
 	int count;
 	size_t total_len;
 	size_t idx = 0U;
@@ -529,21 +434,21 @@ static int encode_sysex7(struct midi1_ump_tx *tx, const struct midi_ump ump, uin
 		*is_realtime = false;
 	}
 
-	count = midi1_ump_sysex7_unpack(ump, payload, sizeof(payload));
+	count = midi_msg_sysex7_unpack(ump, payload, sizeof(payload));
 	if (count < 0) {
 		return count;
 	}
 
-	if (sysex_status == MIDI1_UMP_SYSEX7_COMPLETE) {
+	if (sysex_status == MIDI_MSG_SYSEX7_COMPLETE) {
 		emit_start = true;
 		emit_end = true;
-	} else if (sysex_status == MIDI1_UMP_SYSEX7_START) {
+	} else if (sysex_status == MIDI_MSG_SYSEX7_START) {
 		emit_start = true;
-	} else if (sysex_status == MIDI1_UMP_SYSEX7_CONTINUE) {
+	} else if (sysex_status == MIDI_MSG_SYSEX7_CONTINUE) {
 		if (!tx->in_sysex) {
 			return -EINVAL;
 		}
-	} else if (sysex_status == MIDI1_UMP_SYSEX7_END) {
+	} else if (sysex_status == MIDI_MSG_SYSEX7_END) {
 		if (!tx->in_sysex) {
 			return -EINVAL;
 		}
@@ -582,10 +487,10 @@ static int encode_sysex7(struct midi1_ump_tx *tx, const struct midi_ump ump, uin
 	tx->running_status = 0U;
 	tx->running_status_count = 0U;
 
-	if (sysex_status == MIDI1_UMP_SYSEX7_START) {
+	if (sysex_status == MIDI_MSG_SYSEX7_START) {
 		tx->in_sysex = true;
-	} else if (sysex_status == MIDI1_UMP_SYSEX7_END ||
-		   sysex_status == MIDI1_UMP_SYSEX7_COMPLETE) {
+	} else if (sysex_status == MIDI_MSG_SYSEX7_END ||
+		   sysex_status == MIDI_MSG_SYSEX7_COMPLETE) {
 		tx->in_sysex = false;
 	}
 
