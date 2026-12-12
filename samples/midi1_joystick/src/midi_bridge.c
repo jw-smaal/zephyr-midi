@@ -8,21 +8,18 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
-#include <zephyr/audio/midi.h>
-#include <zephyr/audio/midi1_ump.h>
-#include <zephyr/drivers/midi.h>
+#include <zephyr/midi1/channel.h>
 #include <zephyr/logging/log.h>
 #include "midi_bridge.h"
 
 LOG_MODULE_DECLARE(main, LOG_LEVEL_INF);
 
-#define JOYSTICK_UMP_GROUP		0U
-#define JOYSTICK_MIDI_CHAN		(CONFIG_MIDI_JOYSTICK_CHANNEL - 1U)
 #define MIDI_CC_MOD_WHEEL		1U
 #define MIDI_CC_MAIN_VOLUME		7U
 #define MIDI_CC_BRIGHTNESS		74U
 
 static const struct device *midi_dev;
+static struct midi1_channel midi_ch;
 
 static uint16_t last_buttons;
 static uint8_t last_fader;
@@ -36,8 +33,14 @@ int midi_bridge_init(void)
 
 	midi_dev = DEVICE_DT_GET(DT_NODELABEL(midi0));
 	if (device_is_ready(midi_dev)) {
-		printk("MIDI device %s is ready\n", midi_dev->name);
-		ret = 0;
+		ret = midi1_channel_init(&midi_ch, midi_dev,
+					 CONFIG_MIDI_JOYSTICK_CHANNEL);
+		if (ret == 0) {
+			printk("MIDI device %s is ready (ch %u)\n",
+			       midi_dev->name, midi1_channel_get(&midi_ch));
+		} else {
+			LOG_ERR("MIDI channel init failed (%d)", ret);
+		}
 	} else {
 		LOG_ERR("MIDI device not ready");
 		ret = -ENODEV;
@@ -70,22 +73,14 @@ static void process_axes(const struct joystick_state *state)
 	if (device_is_ready(midi_dev)) {
 		/* Send Pitchwheel if changed */
 		if (current_pw != last_pw) {
-			(void)midi_send(midi_dev,
-					ump_midi1_pitch_bend(JOYSTICK_UMP_GROUP,
-							     JOYSTICK_MIDI_CHAN,
-							     current_pw));
+			midi1_pitch_bend(&midi_ch, current_pw);
 			printk("STICK X:%-5u | MIDI -> PitchWheel:%-5u\n", state->x, current_pw);
 			last_pw = current_pw;
 		}
 
 		/* Send Modulation Wheel if changed */
 		if (current_mod != last_mod) {
-			(void)midi_send(midi_dev,
-					UMP_MIDI1_CHANNEL_VOICE(JOYSTICK_UMP_GROUP,
-								UMP_MIDI_CONTROL_CHANGE,
-								JOYSTICK_MIDI_CHAN,
-								MIDI_CC_MOD_WHEEL,
-								current_mod));
+			midi1_control_change(&midi_ch, MIDI_CC_MOD_WHEEL, current_mod);
 			printk("STICK Y:%-5u | MIDI -> ModWheel:%-3u\n", state->y, current_mod);
 			last_mod = current_mod;
 		}
@@ -93,12 +88,7 @@ static void process_axes(const struct joystick_state *state)
 
 		/* Filter Cutoff (Twist/Yaw) -> CC 74 */
 		if (current_cutoff != last_cutoff) {
-			(void)midi_send(midi_dev,
-					UMP_MIDI1_CHANNEL_VOICE(JOYSTICK_UMP_GROUP,
-								UMP_MIDI_CONTROL_CHANGE,
-								JOYSTICK_MIDI_CHAN,
-								MIDI_CC_BRIGHTNESS,
-								current_cutoff));
+			midi1_control_change(&midi_ch, MIDI_CC_BRIGHTNESS, current_cutoff);
 			printk("STICK T:%-3u   | MIDI -> FilterCutoff:%-3u\n", state->twist, current_cutoff);
 			last_cutoff = current_cutoff;
 		}
@@ -111,12 +101,7 @@ static void process_fader(const struct joystick_state *state)
 		if (device_is_ready(midi_dev)) {
 			/* Invert fader: Forward (0) = 127, Back (255) = 0 */
 			uint8_t current_vol = 127 - (state->fader >> 1);
-			(void)midi_send(midi_dev,
-					UMP_MIDI1_CHANNEL_VOICE(JOYSTICK_UMP_GROUP,
-								UMP_MIDI_CONTROL_CHANGE,
-								JOYSTICK_MIDI_CHAN,
-								MIDI_CC_MAIN_VOLUME,
-								current_vol));
+			midi1_control_change(&midi_ch, MIDI_CC_MAIN_VOLUME, current_vol);
 			printk("STICK FADER:%-3u    | MIDI -> VOL:%-3u\n",
 			       state->fader, current_vol);
 		}
@@ -131,18 +116,10 @@ static void handle_button_note(uint8_t button_idx, bool pressed)
 
 	if (device_is_ready(midi_dev)) {
 		if (pressed) {
-			(void)midi_send(midi_dev,
-					UMP_MIDI1_CHANNEL_VOICE(JOYSTICK_UMP_GROUP,
-								UMP_MIDI_NOTE_ON,
-								JOYSTICK_MIDI_CHAN,
-								note, 100U));
+			midi1_note_on(&midi_ch, note, 100U);
 			printk("BUTTON %u:DOWN    | MIDI -> NOTE %u ON\n", button_idx, note);
 		} else {
-			(void)midi_send(midi_dev,
-					UMP_MIDI1_CHANNEL_VOICE(JOYSTICK_UMP_GROUP,
-								UMP_MIDI_NOTE_OFF,
-								JOYSTICK_MIDI_CHAN,
-								note, 100U));
+			midi1_note_off(&midi_ch, note, 100U);
 			printk("BUTTON %u:UP      | MIDI -> NOTE %u OFF\n", button_idx, note);
 		}
 	}
