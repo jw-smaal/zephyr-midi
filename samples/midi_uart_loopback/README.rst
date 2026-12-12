@@ -27,12 +27,12 @@ Wiring (FRDM-MCXE31B)
 Building
 --------
 
-Run ``west build`` from this sample directory:
+With ``zephyr-midi`` in your ``west.yml`` manifest, run ``west build`` from
+this sample directory:
 
 .. code-block:: sh
 
-   west build -b frdm_mcxe31b -p always \
-       -- -DZEPHYR_EXTRA_MODULES="$PWD/../.."
+   west build -b frdm_mcxe31b -p always
 
 Verified Boards
 ---------------

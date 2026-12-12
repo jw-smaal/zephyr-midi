@@ -27,21 +27,20 @@ Wiring (FRDM-MCXE31B)
 Building
 --------
 
-Run ``west build`` from this sample directory.
+With ``zephyr-midi`` in your ``west.yml`` manifest, run ``west build`` from
+this sample directory.
 
 For NXP FRDM-MCXE31B:
 
 .. code-block:: sh
 
-   west build -b frdm_mcxe31b -p always \
-       -- -DZEPHYR_EXTRA_MODULES="$PWD/../.."
+   west build -b frdm_mcxe31b -p always
 
 For QEMU (Cortex-M3):
 
 .. code-block:: sh
 
-   west build -b qemu_cortex_m3 -p always \
-       -- -DZEPHYR_EXTRA_MODULES="$PWD/../.."
+   west build -b qemu_cortex_m3 -p always
 
 Verified Boards
 ---------------
