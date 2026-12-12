@@ -13,8 +13,8 @@
 #include <stdlib.h>
 #include <zephyr/device.h>
 #include <zephyr/audio/midi_msg.h>
+#include <zephyr/audio/midi_port.h>
 #include <zephyr/drivers/midi.h>
-#include <zephyr/midi1/channel.h>
 #include <zephyr/drivers/midi_clock/midi_clock_gen.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/input/input.h>
@@ -45,7 +45,7 @@ static const struct gpio_dt_spec tempo_led = GPIO_DT_SPEC_GET(DT_ALIAS(led2), gp
 
 /* MIDI Devices */
 static const struct device *midi_serial;
-static struct midi1_channel midi_ch;
+static struct midi_port midi_out;
 static const struct device *midi_clock_dev;
 
 /* State & Synchronisation */
@@ -108,13 +108,13 @@ void arp_step_handler(struct k_work *work)
 	result = arp_tick(&arp);
 
 	if (result.base_triggered) {
-		midi1_note_off(&midi_ch, current_base, 0U);
-		midi1_note_on(&midi_ch, result.base_pitch, result.velocity);
+		midi_port_note_off(&midi_out, current_base, 0U);
+		midi_port_note_on(&midi_out, result.base_pitch, result.velocity);
 	}
 
 	if (result.high_triggered) {
-		midi1_note_off(&midi_ch, current_high, 0U);
-		midi1_note_on(&midi_ch, result.high_pitch, result.velocity);
+		midi_port_note_off(&midi_out, current_high, 0U);
+		midi_port_note_on(&midi_out, result.high_pitch, result.velocity);
 	}
 
 	is_running = arp_is_running(&arp);
@@ -122,10 +122,10 @@ void arp_step_handler(struct k_work *work)
 	/* Global silence check (only trigger once when stopping) */
 	if (!is_running && was_running) {
 		if (current_base > 0) {
-			midi1_note_off(&midi_ch, current_base, 0U);
+			midi_port_note_off(&midi_out, current_base, 0U);
 		}
 		if (current_high > 0) {
-			midi1_note_off(&midi_ch, current_high, 0U);
+			midi_port_note_off(&midi_out, current_high, 0U);
 		}
 	}
 
@@ -142,7 +142,7 @@ void clock_tick_callback(const struct device *clk_dev, void *user_data)
 	ARG_UNUSED(clk_dev);
 	ARG_UNUSED(user_data);
 
-	midi1_clock(&midi_ch);
+	midi_port_clock(&midi_out);
 	k_work_submit(&arp_step_work);
 
 	if (++beat_pulses >= TEMPO_LED_TOGGLE_PULSES) {
@@ -259,7 +259,7 @@ int main(void)
 		return -ENODEV;
 	}
 
-	err = midi1_channel_init(&midi_ch, midi_serial, CONFIG_MIDI1_ARP_CHANNEL);
+	err = midi_port_init(&midi_out, midi_serial, CONFIG_MIDI1_ARP_CHANNEL);
 	if (err < 0) {
 		return err;
 	}
