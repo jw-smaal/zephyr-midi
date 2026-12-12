@@ -23,7 +23,7 @@
 #include <string.h>
 
 #include <zephyr/audio/midi.h>
-#include <zephyr/audio/midi_msg.h>
+#include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/midi.h>
 #include <zephyr/kernel.h>
@@ -93,7 +93,7 @@ static uint32_t drain_stale_rx(struct loopback_ctx *ctx)
 static int verify_sysex_chunk(const struct midi_ump ump, uint8_t expected_status,
 			      const uint8_t *expected_data, size_t expected_len)
 {
-	uint8_t unpacked[MIDI_MSG_SYSEX7_MAX_BYTES];
+	uint8_t unpacked[UMP_SYSEX7_MAX_BYTES];
 	int len;
 
 	if (UMP_MT(ump) != UMP_MT_DATA_64) {
@@ -102,14 +102,14 @@ static int verify_sysex_chunk(const struct midi_ump ump, uint8_t expected_status
 		return -EIO;
 	}
 
-	if (MIDI_MSG_SYSEX7_STATUS(ump) != expected_status) {
+	if (UMP_SYSEX7_STATUS(ump) != expected_status) {
 		printk("  FAIL: expected SysEx7 status %u, got %u (w0=0x%08X w1=0x%08X)\n",
-		       expected_status, (unsigned int)MIDI_MSG_SYSEX7_STATUS(ump), ump.data[0],
+		       expected_status, (unsigned int)UMP_SYSEX7_STATUS(ump), ump.data[0],
 		       ump.data[1]);
 		return -EIO;
 	}
 
-	len = midi_msg_sysex7_unpack(ump, unpacked, sizeof(unpacked));
+	len = midi1_ump_sysex7_unpack(ump, unpacked, sizeof(unpacked));
 	if (len != (int)expected_len) {
 		printk("  FAIL: expected %u SysEx bytes, got %d\n", (unsigned int)expected_len,
 		       len);
@@ -139,7 +139,7 @@ static int run_test_sysex7(const struct device *dev, struct loopback_ctx *ctx)
 	printk("[TEST 1] SysEx7 framing (4B COMPLETE, 6B COMPLETE, 13B START/CONTINUE/END)...\n");
 
 	/* 4-byte SysEx -> COMPLETE(4). */
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_COMPLETE, sizeof(short_data), short_data);
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_COMPLETE, sizeof(short_data), short_data);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		printk("  FAIL: midi_send short SysEx failed (%d)\n", ret);
@@ -149,13 +149,13 @@ static int run_test_sysex7(const struct device *dev, struct loopback_ctx *ctx)
 	if (ret < 0) {
 		return ret;
 	}
-	ret = verify_sysex_chunk(rx, MIDI_MSG_SYSEX7_COMPLETE, short_data, sizeof(short_data));
+	ret = verify_sysex_chunk(rx, UMP_SYSEX7_COMPLETE, short_data, sizeof(short_data));
 	if (ret < 0) {
 		return ret;
 	}
 
 	/* Exact 6-byte SysEx -> single COMPLETE(6), no empty END packet. */
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_COMPLETE, sizeof(six_data), six_data);
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_COMPLETE, sizeof(six_data), six_data);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		printk("  FAIL: midi_send 6-byte SysEx failed (%d)\n", ret);
@@ -165,27 +165,27 @@ static int run_test_sysex7(const struct device *dev, struct loopback_ctx *ctx)
 	if (ret < 0) {
 		return ret;
 	}
-	ret = verify_sysex_chunk(rx, MIDI_MSG_SYSEX7_COMPLETE, six_data, sizeof(six_data));
+	ret = verify_sysex_chunk(rx, UMP_SYSEX7_COMPLETE, six_data, sizeof(six_data));
 	if (ret < 0) {
 		return ret;
 	}
 
 	/* 13-byte SysEx -> START(6), CONTINUE(6), END(1). */
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_START, MIDI_MSG_SYSEX7_MAX_BYTES,
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_START, UMP_SYSEX7_MAX_BYTES,
 				  &long_data[0]);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		printk("  FAIL: midi_send SysEx START failed (%d)\n", ret);
 		return ret;
 	}
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_CONTINUE, MIDI_MSG_SYSEX7_MAX_BYTES,
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_CONTINUE, UMP_SYSEX7_MAX_BYTES,
 				  &long_data[6]);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		printk("  FAIL: midi_send SysEx CONTINUE failed (%d)\n", ret);
 		return ret;
 	}
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_END, 1U, &long_data[12]);
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_END, 1U, &long_data[12]);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		printk("  FAIL: midi_send SysEx END failed (%d)\n", ret);
@@ -196,8 +196,8 @@ static int run_test_sysex7(const struct device *dev, struct loopback_ctx *ctx)
 	if (ret < 0) {
 		return ret;
 	}
-	ret = verify_sysex_chunk(rx, MIDI_MSG_SYSEX7_START, &long_data[0],
-				 MIDI_MSG_SYSEX7_MAX_BYTES);
+	ret = verify_sysex_chunk(rx, UMP_SYSEX7_START, &long_data[0],
+				 UMP_SYSEX7_MAX_BYTES);
 	if (ret < 0) {
 		return ret;
 	}
@@ -206,8 +206,8 @@ static int run_test_sysex7(const struct device *dev, struct loopback_ctx *ctx)
 	if (ret < 0) {
 		return ret;
 	}
-	ret = verify_sysex_chunk(rx, MIDI_MSG_SYSEX7_CONTINUE, &long_data[6],
-				 MIDI_MSG_SYSEX7_MAX_BYTES);
+	ret = verify_sysex_chunk(rx, UMP_SYSEX7_CONTINUE, &long_data[6],
+				 UMP_SYSEX7_MAX_BYTES);
 	if (ret < 0) {
 		return ret;
 	}
@@ -216,7 +216,7 @@ static int run_test_sysex7(const struct device *dev, struct loopback_ctx *ctx)
 	if (ret < 0) {
 		return ret;
 	}
-	ret = verify_sysex_chunk(rx, MIDI_MSG_SYSEX7_END, &long_data[12], 1U);
+	ret = verify_sysex_chunk(rx, UMP_SYSEX7_END, &long_data[12], 1U);
 	if (ret < 0) {
 		return ret;
 	}
@@ -288,7 +288,7 @@ static int run_test_running_status_and_common(const struct device *dev, struct l
 	}
 
 	/* 14-bit Pitch Bend. */
-	tx = midi_msg_pitch_bend(0U, LOOPBACK_TEST_CHANNEL, LOOPBACK_TEST_PITCH_BEND);
+	tx = ump_midi1_pitch_bend(0U, LOOPBACK_TEST_CHANNEL, LOOPBACK_TEST_PITCH_BEND);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		return ret;
@@ -297,14 +297,14 @@ static int run_test_running_status_and_common(const struct device *dev, struct l
 	if (ret < 0) {
 		return ret;
 	}
-	decoded = midi_msg_14bit_decode((uint8_t)UMP_MIDI1_P1(rx), (uint8_t)UMP_MIDI1_P2(rx));
+	decoded = ump_midi1_14bit_decode((uint8_t)UMP_MIDI1_P1(rx), (uint8_t)UMP_MIDI1_P2(rx));
 	if (UMP_MIDI_COMMAND(rx) != UMP_MIDI_PITCH_BEND || decoded != LOOPBACK_TEST_PITCH_BEND) {
 		printk("  FAIL: Pitch Bend mismatch (got 0x%04X)\n", decoded);
 		return -EIO;
 	}
 
 	/* Song Position Pointer (System Common cancels running status). */
-	tx = midi_msg_song_position(0U, LOOPBACK_TEST_SONG_POS);
+	tx = ump_sys_song_position(0U, LOOPBACK_TEST_SONG_POS);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		return ret;
@@ -313,7 +313,7 @@ static int run_test_running_status_and_common(const struct device *dev, struct l
 	if (ret < 0) {
 		return ret;
 	}
-	decoded = midi_msg_14bit_decode((uint8_t)UMP_MIDI1_P1(rx), (uint8_t)UMP_MIDI1_P2(rx));
+	decoded = ump_midi1_14bit_decode((uint8_t)UMP_MIDI1_P1(rx), (uint8_t)UMP_MIDI1_P2(rx));
 	if (UMP_MT(rx) != UMP_MT_SYS_RT_COMMON || UMP_MIDI_STATUS(rx) != UMP_SYS_SONG_POSITION ||
 	    decoded != LOOPBACK_TEST_SONG_POS) {
 		printk("  FAIL: Song Position mismatch (got 0x%04X)\n", decoded);
@@ -362,7 +362,7 @@ static int run_test_interleaved_realtime(const struct device *dev, struct loopba
 	printk("[TEST 3] Interleaved System Real-Time (0xF8) during SysEx & Note On/Off...\n");
 
 	/* Inject Timing Clocks mid-SysEx and mid-Note-On via priority RT path. */
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_START, MIDI_MSG_SYSEX7_MAX_BYTES,
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_START, UMP_SYSEX7_MAX_BYTES,
 				  &sysex_data[0]);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
@@ -374,7 +374,7 @@ static int run_test_interleaved_realtime(const struct device *dev, struct loopba
 		return ret;
 	}
 
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_CONTINUE, MIDI_MSG_SYSEX7_MAX_BYTES,
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_CONTINUE, UMP_SYSEX7_MAX_BYTES,
 				  &sysex_data[6]);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
@@ -386,7 +386,7 @@ static int run_test_interleaved_realtime(const struct device *dev, struct loopba
 		return ret;
 	}
 
-	tx = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_END, 1U, &sysex_data[12]);
+	tx = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_END, 1U, &sysex_data[12]);
 	ret = midi_send(dev, tx);
 	if (ret < 0) {
 		return ret;
@@ -429,26 +429,26 @@ static int run_test_interleaved_realtime(const struct device *dev, struct loopba
 			rt_count++;
 		} else if (mt == UMP_MT_DATA_64) {
 			uint8_t expected_status;
-			uint8_t chunk[MIDI_MSG_SYSEX7_MAX_BYTES];
+			uint8_t chunk[UMP_SYSEX7_MAX_BYTES];
 			int chunk_len;
 
 			if (sysex_stage == 0U) {
-				expected_status = MIDI_MSG_SYSEX7_START;
+				expected_status = UMP_SYSEX7_START;
 			} else if (sysex_stage == 1U) {
-				expected_status = MIDI_MSG_SYSEX7_CONTINUE;
+				expected_status = UMP_SYSEX7_CONTINUE;
 			} else if (sysex_stage == 2U) {
-				expected_status = MIDI_MSG_SYSEX7_END;
+				expected_status = UMP_SYSEX7_END;
 			} else {
 				printk("  FAIL: unexpected extra SysEx7 packet\n");
 				return -EIO;
 			}
 
-			if (MIDI_MSG_SYSEX7_STATUS(rx) != expected_status) {
+			if (UMP_SYSEX7_STATUS(rx) != expected_status) {
 				printk("  FAIL: SysEx7 stage %u status mismatch\n", sysex_stage);
 				return -EIO;
 			}
 
-			chunk_len = midi_msg_sysex7_unpack(rx, chunk, sizeof(chunk));
+			chunk_len = midi1_ump_sysex7_unpack(rx, chunk, sizeof(chunk));
 			if (chunk_len < 0 ||
 			    (reassembled_len + (size_t)chunk_len) > sizeof(reassembled)) {
 				printk("  FAIL: invalid SysEx7 chunk length (%d)\n", chunk_len);

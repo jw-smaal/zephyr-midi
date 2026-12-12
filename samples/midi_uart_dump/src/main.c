@@ -19,9 +19,9 @@
 #include <stdint.h>
 
 #include <zephyr/audio/midi.h>
+#include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/midi.h>
-#include <zephyr/drivers/midi/midi1_ump.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
