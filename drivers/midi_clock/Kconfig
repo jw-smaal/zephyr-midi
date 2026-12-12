@@ -1,0 +1,57 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig MIDI_CLOCK
+	bool "MIDI clock drivers"
+	help
+	  Enable transport-agnostic MIDI clock generator and measurement
+	  drivers backed by Zephyr hardware counter devices.
+
+if MIDI_CLOCK
+
+config MIDI_CLOCK_GEN
+	bool "MIDI clock generator counter driver"
+	default y
+	depends on DT_HAS_ZEPHYR_MIDI_CLOCK_GEN_ENABLED
+	select COUNTER
+	help
+	  Enable the hardware counter-backed MIDI clock generator driver.
+
+config MIDI_CLOCK_GEN_INIT_PRIORITY
+	int "MIDI clock generator init priority"
+	default 80
+	depends on MIDI_CLOCK_GEN
+	help
+	  Initialization priority for the MIDI clock generator driver.
+	  Must be higher than the underlying counter driver priority.
+
+config MIDI_CLOCK_MEAS
+	bool "MIDI clock measurement counter driver"
+	default y
+	depends on DT_HAS_ZEPHYR_MIDI_CLOCK_MEAS_ENABLED
+	select COUNTER
+	help
+	  Enable the hardware counter-backed MIDI clock measurement driver.
+
+config MIDI_CLOCK_MEAS_INIT_PRIORITY
+	int "MIDI clock measurement init priority"
+	default 85
+	depends on MIDI_CLOCK_MEAS
+	help
+	  Initialization priority for the MIDI clock measurement driver.
+	  Must be higher than the underlying counter driver priority.
+
+config MIDI_CLOCK_MEAS_BLOCKAVG_SIZE
+	int "Clock measurement block average window size"
+	default 6
+	range 1 256
+	depends on MIDI_CLOCK_MEAS
+	help
+	  Number of incoming pulse intervals averaged to compute the
+	  reported scaled BPM.
+
+module = MIDI_CLOCK
+module-str = midi_clock
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # MIDI_CLOCK

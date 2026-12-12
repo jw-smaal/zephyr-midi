@@ -4,7 +4,8 @@
 menu "MIDI Support"
 
 rsource "lib/midi_msg/Kconfig"
-rsource "lib/midi1/Kconfig"
+rsource "lib/midi2/Kconfig"
 rsource "drivers/midi/Kconfig"
+rsource "drivers/midi_clock/Kconfig"
 
 endmenu

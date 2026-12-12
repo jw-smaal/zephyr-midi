@@ -16,18 +16,23 @@ currently includes:
   message constructors, SysEx7 pack/unpack helpers, and a stateless callback
   dispatcher (``midi_msg_dispatch()``) usable with USB MIDI 2.0, Network
   MIDI 2.0, and UART MIDI.
-* ``lib/midi1``: Transport-independent MIDI 1.0 byte-stream to/from
-  ``struct midi_ump`` translation supporting running status, interleaved System
-  Real-Time messages, System Common messages, and SysEx7 (MT=3) framing.
+* ``lib/midi2`` (``<zephyr/audio/midi1_ump.h>``): Transport-independent MIDI 1.0
+  byte-stream to/from ``struct midi_ump`` translation supporting running status,
+  interleaved System Real-Time messages, System Common messages, and SysEx7
+  (MT=3) framing (aligned with upstream Zephyr PR #128374).
 * ``drivers/midi``: Generic ``DEVICE_API(midi, ...)`` driver interface and an
-  interrupt-driven UART MIDI 1.0 backend (``zephyr,midi-uart``).
-* ``tests/``: ``ztest`` suites for ``midi_msg``, ``midi1_ump``, and the UART
-  driver.
+  interrupt-driven UART MIDI 1.0 backend (``zephyr,midi-uart``, aligned with
+  upstream Zephyr PR #128377).
+* ``drivers/midi_clock`` (``<zephyr/drivers/midi_clock/*.h>``): Transport-agnostic
+  MIDI clock generator (``zephyr,midi-clock-gen``), clock measurement
+  (``zephyr,midi-clock-meas``), and fixed-point BPM/interval math helpers backed
+  by Zephyr hardware counters.
+* ``tests/``: ``ztest`` suites for ``midi_msg``, ``midi1_ump``, ``midi_uart``,
+  and ``midi_clock``.
 * ``samples/midi_uart_echo``: Minimal serial MIDI echo application.
 * ``samples/midi_uart_dump``: Receive-only console dump of MIDI 1.0 wire bytes.
-
-Clock generation, clock measurement, and music-theory utilities are
-deliberately excluded from this core module.
+* ``samples/clock_generator`` and ``samples/clock_measurement``: Hardware
+  counter MIDI clock generator and measurement samples.
 
 Devicetree Usage
 ----------------

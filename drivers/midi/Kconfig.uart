@@ -7,7 +7,7 @@ config MIDI_UART
 	depends on DT_HAS_ZEPHYR_MIDI_UART_ENABLED
 	select SERIAL
 	select UART_INTERRUPT_DRIVEN
-	select MIDI1_UMP
+	select MIDI2_MIDI1_UMP
 	help
 	  Enable the interrupt-driven MIDI 1.0 serial (UART) driver for
 	  zephyr,midi-uart devicetree nodes.

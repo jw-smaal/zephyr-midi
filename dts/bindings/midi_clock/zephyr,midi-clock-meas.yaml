@@ -1,0 +1,17 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+description: Hardware counter-backed MIDI clock measurement driver
+
+compatible: "zephyr,midi-clock-meas"
+
+properties:
+  counter:
+    type: phandle
+    required: true
+    description: Free-running hardware counter device used to timestamp incoming pulses.
+
+  ppqn:
+    type: int
+    default: 24
+    description: Pulses per quarter note (defaults to 24 for standard MIDI clock).

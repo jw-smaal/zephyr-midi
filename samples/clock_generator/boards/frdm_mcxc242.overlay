@@ -1,0 +1,38 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxc242.overlay
+ * @brief Devicetree overlay for the MIDI clock generator sample on FRDM-MCXC242.
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-06
+ */
+
+/ {
+	aliases {
+		midi-uart = &lpuart1;
+	};
+
+	midi_clock_gen_0: midi-clock-gen-0 {
+		compatible = "zephyr,midi-clock-gen";
+		counter = <&pit0_channel0>;
+		ppqn = <24>;
+		status = "okay";
+	};
+};
+
+&lpuart1 {
+	status = "okay";
+	current-speed = <31250>;
+};
+
+&pit0 {
+	status = "okay";
+};
+
+&pit0_channel0 {
+	status = "okay";
+};

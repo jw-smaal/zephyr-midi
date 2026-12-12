@@ -1,0 +1,17 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: MIDI Clock Generator Sample
+  description: Generates a 24 PPQN timing clock and transmits 0xF8 over UART.
+
+tests:
+  sample.drivers.midi_clock.generator:
+    build_only: true
+    tags:
+      - drivers
+      - midi_clock
+    platform_allow:
+      - frdm_mcxc242
+    integration_platforms:
+      - frdm_mcxc242

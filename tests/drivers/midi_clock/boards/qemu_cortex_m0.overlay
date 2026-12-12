@@ -1,0 +1,42 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file qemu_cortex_m0.overlay
+ * @brief Devicetree overlay for MIDI clock ztest suite on qemu_cortex_m0.
+ *
+ * Uses timer1 and timer2 because qemu_cortex_m0 reserves timer0 for the
+ * Zephyr system clock. Prescaler 5 divides the 16 MHz base clock to 500 kHz,
+ * allowing a 16-bit counter to span 131.07 ms per wrap.
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-06
+ */
+
+/ {
+	midi_clock_gen_0: midi-clock-gen-0 {
+		compatible = "zephyr,midi-clock-gen";
+		counter = <&timer1>;
+		ppqn = <24>;
+		status = "okay";
+	};
+
+	midi_clock_meas_0: midi-clock-meas-0 {
+		compatible = "zephyr,midi-clock-meas";
+		counter = <&timer2>;
+		ppqn = <24>;
+		status = "okay";
+	};
+};
+
+&timer1 {
+	status = "okay";
+	prescaler = <5>;
+};
+
+&timer2 {
+	status = "okay";
+	prescaler = <5>;
+};

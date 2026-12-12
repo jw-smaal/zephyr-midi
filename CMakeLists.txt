@@ -6,6 +6,7 @@ if(ZEPHYR_BASE)
   zephyr_syscall_include_directories(include)
 
   add_subdirectory(lib/midi_msg)
-  add_subdirectory(lib/midi1)
+  add_subdirectory(lib/midi2)
   add_subdirectory(drivers/midi)
+  add_subdirectory(drivers/midi_clock)
 endif()

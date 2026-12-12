@@ -5,7 +5,7 @@
 
 /**
  * @file main.c
- * @brief Unit tests for MIDI 1.0 UMP support.
+ * @brief Unit tests for MIDI 1.0 UMP translation and SysEx7 / 14-bit helpers.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
  * @date 2026-12-05
@@ -17,21 +17,97 @@
 #include <string.h>
 
 #include <zephyr/audio/midi.h>
-#include <zephyr/audio/midi_msg.h>
-#include <zephyr/drivers/midi/midi1_ump.h>
+#include <zephyr/audio/midi1_ump.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
-#define TEST_UMP_GROUP        3U
-#define TEST_NOTE_MIDDLE_C    60U
-#define TEST_NOTE_D4          62U
-#define TEST_VELOCITY_DEFAULT 100U
+#define TEST_UMP_GROUP             3U
+#define TEST_UMP_MT_MASK           GENMASK(31, 28)
+#define TEST_SYSEX7_STATUS_MASK    GENMASK(23, 20)
+#define TEST_SYSEX7_COUNT_MASK     GENMASK(19, 16)
+#define TEST_SYSEX7_INVALID_LEN    (UMP_SYSEX7_MAX_BYTES + 1U)
+#define TEST_SYSEX7_INVALID_STATUS 5U
+#define TEST_NOTE_MIDDLE_C         60U
+#define TEST_NOTE_D4               62U
+#define TEST_VELOCITY_DEFAULT      100U
+#define TEST_PITCH_CUSTOM          0x3123U
+#define TEST_SONG_POS              0x1234U
+
+ZTEST(midi1_ump, test_14bit_and_sysex7_helpers)
+{
+	const uint8_t payload[UMP_SYSEX7_MAX_BYTES] = {0x7EU, 0x7FU, 0x06U, 0x01U, 0x02U, 0x03U};
+	uint8_t out[UMP_SYSEX7_MAX_BYTES];
+	struct midi_ump ump;
+
+	/* 14-bit Pitch Bend encode / decode round-trip. */
+	ump = ump_midi1_pitch_bend(TEST_UMP_GROUP, 5U, UMP_MIDI1_PITCH_BEND_CENTER);
+	zassert_equal(UMP_MT(ump), UMP_MT_MIDI1_CHANNEL_VOICE);
+	zassert_equal(UMP_GROUP(ump), TEST_UMP_GROUP);
+	zassert_equal(UMP_MIDI_COMMAND(ump), UMP_MIDI_PITCH_BEND);
+	zassert_equal(UMP_MIDI_CHANNEL(ump), 5U);
+	zassert_equal(UMP_MIDI1_P1(ump), 0x00U);
+	zassert_equal(UMP_MIDI1_P2(ump), 0x40U);
+	zassert_equal(ump_midi1_14bit_value(ump), UMP_MIDI1_PITCH_BEND_CENTER);
+
+	ump = ump_midi1_pitch_bend(TEST_UMP_GROUP, 2U, TEST_PITCH_CUSTOM);
+	zassert_equal(ump_midi1_14bit_value(ump), TEST_PITCH_CUSTOM);
+
+	/* 14-bit Song Position Pointer encode / decode round-trip. */
+	ump = ump_sys_song_position(TEST_UMP_GROUP, TEST_SONG_POS);
+	zassert_equal(UMP_MT(ump), UMP_MT_SYS_RT_COMMON);
+	zassert_equal(UMP_MIDI_STATUS(ump), UMP_SYS_SONG_POSITION);
+	zassert_equal(ump_midi1_14bit_value(ump), TEST_SONG_POS);
+
+	/* SysEx7 pack with NULL payload produces 0-byte packet and zeroed trailing words. */
+	ump = midi1_ump_sysex7_pack(TEST_UMP_GROUP, UMP_SYSEX7_COMPLETE, 4U, NULL);
+	zassert_equal(UMP_MT(ump), UMP_MT_DATA_64);
+	zassert_equal(UMP_GROUP(ump), TEST_UMP_GROUP);
+	zassert_equal(UMP_SYSEX7_STATUS(ump), UMP_SYSEX7_COMPLETE);
+	zassert_equal(UMP_SYSEX7_NUM_BYTES(ump), 0U);
+	zassert_equal(ump.data[1], 0U);
+	zassert_equal(ump.data[2], 0U);
+	zassert_equal(ump.data[3], 0U);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, NULL, 0U), 0);
+
+	/* Count above 6 is clamped to 6. */
+	ump = midi1_ump_sysex7_pack(TEST_UMP_GROUP, UMP_SYSEX7_COMPLETE, 9U, payload);
+	zassert_equal(UMP_SYSEX7_NUM_BYTES(ump), UMP_SYSEX7_MAX_BYTES);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, out, sizeof(out)), 6);
+	zassert_mem_equal(out, payload, sizeof(payload));
+
+	/* Unpack error paths. */
+	zassert_equal(midi1_ump_sysex7_unpack(ump, NULL, sizeof(out)), -EINVAL);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, out, 3U), -ENOBUFS);
+	{
+		struct midi_ump note = UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, 60U, 100U);
+		struct midi_ump bad_len = {
+			.data = {(uint32_t)(FIELD_PREP(TEST_UMP_MT_MASK, UMP_MT_DATA_64) |
+					    FIELD_PREP(TEST_SYSEX7_COUNT_MASK,
+						       TEST_SYSEX7_INVALID_LEN)),
+				 0U, 0U, 0U},
+		};
+		struct midi_ump bad_status = {
+			.data = {(uint32_t)(FIELD_PREP(TEST_UMP_MT_MASK, UMP_MT_DATA_64) |
+					    FIELD_PREP(TEST_SYSEX7_STATUS_MASK,
+						       TEST_SYSEX7_INVALID_STATUS)),
+				 0U, 0U, 0U},
+		};
+
+		zassert_equal(midi1_ump_sysex7_unpack(note, out, sizeof(out)), -EINVAL);
+		zassert_equal(midi1_ump_sysex7_unpack(bad_len, out, sizeof(out)), -EINVAL);
+		zassert_equal(midi1_ump_sysex7_unpack(bad_status, out, sizeof(out)), -EINVAL);
+	}
+}
 
 ZTEST(midi1_ump, test_rx_channel_voice_and_vel0)
 {
 	struct midi1_ump_rx rx;
 	struct midi_ump ump;
 
+	zassert_equal(midi1_ump_rx_init(NULL, 0U, true), -EINVAL);
 	zassert_equal(midi1_ump_rx_init(&rx, TEST_UMP_GROUP, true), 0);
+	zassert_equal(midi1_ump_rx_byte(NULL, 0x90U, &ump), -EINVAL);
+	zassert_equal(midi1_ump_rx_byte(&rx, 0x90U, NULL), -EINVAL);
 
 	/* Note On ch 2, key 60, vel 100. */
 	zassert_equal(midi1_ump_rx_byte(&rx, 0x92U, &ump), 0);
@@ -60,6 +136,12 @@ ZTEST(midi1_ump, test_rx_channel_voice_and_vel0)
 	zassert_equal(midi1_ump_rx_byte(&rx, 0x00U, &ump), 1);
 	zassert_equal(UMP_MIDI_COMMAND(ump), UMP_MIDI_NOTE_ON);
 	zassert_equal(UMP_MIDI1_P2(ump), 0U);
+
+	/* Reset accepts NULL and clears active running status. */
+	midi1_ump_rx_reset(NULL);
+	midi1_ump_rx_reset(&rx);
+	zassert_equal(midi1_ump_rx_byte(&rx, TEST_NOTE_MIDDLE_C, &ump), 0);
+	zassert_equal(midi1_ump_rx_byte(&rx, TEST_VELOCITY_DEFAULT, &ump), 0);
 }
 
 ZTEST(midi1_ump, test_rx_one_byte_channel_voice_running_status)
@@ -106,8 +188,7 @@ ZTEST(midi1_ump, test_rx_system_common_cancels_running_status)
 	zassert_equal(midi1_ump_rx_byte(&rx, 0x24U, &ump), 1);
 	zassert_equal(UMP_MT(ump), UMP_MT_SYS_RT_COMMON);
 	zassert_equal(UMP_MIDI_STATUS(ump), UMP_SYS_SONG_POSITION);
-	zassert_equal(midi_msg_14bit_decode(UMP_MIDI1_P1(ump), UMP_MIDI1_P2(ump)),
-		      (uint16_t)((0x24U << 7U) | 0x34U));
+	zassert_equal(ump_midi1_14bit_value(ump), TEST_SONG_POS);
 
 	/* Following orphan data bytes must be ignored. */
 	zassert_equal(midi1_ump_rx_byte(&rx, TEST_NOTE_D4, &ump), 0);
@@ -165,7 +246,7 @@ ZTEST(midi1_ump, test_rx_sysex7_framing_and_abort)
 {
 	struct midi1_ump_rx rx;
 	struct midi_ump ump;
-	uint8_t payload[MIDI_MSG_SYSEX7_MAX_BYTES];
+	uint8_t payload[UMP_SYSEX7_MAX_BYTES];
 
 	zassert_equal(midi1_ump_rx_init(&rx, 2U, true), 0);
 
@@ -177,8 +258,8 @@ ZTEST(midi1_ump, test_rx_sysex7_framing_and_abort)
 	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_END, &ump), 1);
 	zassert_equal(UMP_MT(ump), UMP_MT_DATA_64);
 	zassert_equal(UMP_GROUP(ump), 2U);
-	zassert_equal(MIDI_MSG_SYSEX7_STATUS(ump), MIDI_MSG_SYSEX7_COMPLETE);
-	zassert_equal(MIDI_MSG_SYSEX7_NUM_BYTES(ump), 0U);
+	zassert_equal(UMP_SYSEX7_STATUS(ump), UMP_SYSEX7_COMPLETE);
+	zassert_equal(UMP_SYSEX7_NUM_BYTES(ump), 0U);
 
 	/* Exactly 6-byte SysEx -> single COMPLETE(6), no empty END packet. */
 	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_START, &ump), 0);
@@ -186,8 +267,8 @@ ZTEST(midi1_ump, test_rx_sysex7_framing_and_abort)
 		zassert_equal(midi1_ump_rx_byte(&rx, i, &ump), 0);
 	}
 	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_END, &ump), 1);
-	zassert_equal(MIDI_MSG_SYSEX7_STATUS(ump), MIDI_MSG_SYSEX7_COMPLETE);
-	zassert_equal(midi_msg_sysex7_unpack(ump, payload, sizeof(payload)), 6);
+	zassert_equal(UMP_SYSEX7_STATUS(ump), UMP_SYSEX7_COMPLETE);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, payload, sizeof(payload)), 6);
 	zassert_equal(payload[0], 1U);
 	zassert_equal(payload[5], 6U);
 
@@ -201,8 +282,8 @@ ZTEST(midi1_ump, test_rx_sysex7_framing_and_abort)
 
 	/* 7th byte flushes START(6). */
 	zassert_equal(midi1_ump_rx_byte(&rx, 7U, &ump), 1);
-	zassert_equal(MIDI_MSG_SYSEX7_STATUS(ump), MIDI_MSG_SYSEX7_START);
-	zassert_equal(midi_msg_sysex7_unpack(ump, payload, sizeof(payload)), 6);
+	zassert_equal(UMP_SYSEX7_STATUS(ump), UMP_SYSEX7_START);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, payload, sizeof(payload)), 6);
 	zassert_equal(payload[0], 1U);
 	zassert_equal(payload[5], 6U);
 
@@ -211,15 +292,15 @@ ZTEST(midi1_ump, test_rx_sysex7_framing_and_abort)
 	}
 	/* 13th byte flushes CONTINUE(6). */
 	zassert_equal(midi1_ump_rx_byte(&rx, 13U, &ump), 1);
-	zassert_equal(MIDI_MSG_SYSEX7_STATUS(ump), MIDI_MSG_SYSEX7_CONTINUE);
-	zassert_equal(midi_msg_sysex7_unpack(ump, payload, sizeof(payload)), 6);
+	zassert_equal(UMP_SYSEX7_STATUS(ump), UMP_SYSEX7_CONTINUE);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, payload, sizeof(payload)), 6);
 	zassert_equal(payload[0], 7U);
 	zassert_equal(payload[5], 12U);
 
 	/* EOX flushes END(1). */
 	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_END, &ump), 1);
-	zassert_equal(MIDI_MSG_SYSEX7_STATUS(ump), MIDI_MSG_SYSEX7_END);
-	zassert_equal(midi_msg_sysex7_unpack(ump, payload, sizeof(payload)), 1);
+	zassert_equal(UMP_SYSEX7_STATUS(ump), UMP_SYSEX7_END);
+	zassert_equal(midi1_ump_sysex7_unpack(ump, payload, sizeof(payload)), 1);
 	zassert_equal(payload[0], 13U);
 
 	/* Aborted SysEx interrupted by Note On emits NO END/COMPLETE packet. */
@@ -249,7 +330,10 @@ ZTEST(midi1_ump, test_tx_running_status_repeat_and_timeout)
 	struct midi_ump note_c = UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U,
 							 TEST_NOTE_MIDDLE_C, TEST_VELOCITY_DEFAULT);
 
+	zassert_equal(midi1_ump_tx_init(NULL, &cfg), -EINVAL);
 	zassert_equal(midi1_ump_tx_init(&tx, &cfg), 0);
+	zassert_equal(midi1_ump_tx_encode(NULL, note_c, 0U, wire, sizeof(wire), &is_rt), -EINVAL);
+	zassert_equal(midi1_ump_tx_encode(&tx, note_c, 0U, NULL, sizeof(wire), &is_rt), -EINVAL);
 
 	/* 16 identical Note Ons: 1st = 3B, 2..15 = 28B, 16th = 3B -> 34B. */
 	for (uint32_t i = 0U; i < 16U; i++) {
@@ -265,15 +349,29 @@ ZTEST(midi1_ump, test_tx_running_status_repeat_and_timeout)
 	zassert_equal(wire[0], 0x90U);
 	zassert_equal(wire[31], 0x90U);
 
-	/* After timeout (> 300 ms), status must be re-inserted. */
+	/* At exact timeout boundary (300 ms), status is still omitted. */
 	struct midi_ump ump = UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_D4,
 						      TEST_VELOCITY_DEFAULT);
 	uint8_t out[MIDI1_UMP_TX_MAX_BYTES];
-	int n = midi1_ump_tx_encode(&tx, ump, 401U, out, sizeof(out), &is_rt);
+	int n = midi1_ump_tx_encode(&tx, ump, 400U, out, sizeof(out), &is_rt);
+
+	zassert_equal(n, 2);
+	zassert_equal(out[0], TEST_NOTE_D4);
+	zassert_equal(out[1], TEST_VELOCITY_DEFAULT);
+
+	/* After timeout (> 300 ms), status must be re-inserted. */
+	n = midi1_ump_tx_encode(&tx, ump, 401U, out, sizeof(out), &is_rt);
 
 	zassert_equal(n, 3);
 	zassert_equal(out[0], 0x90U);
 	zassert_equal(out[1], TEST_NOTE_D4);
+
+	/* Reset clears running status; NULL cfg disables running status. */
+	midi1_ump_tx_reset(NULL);
+	midi1_ump_tx_reset(&tx);
+	zassert_equal(midi1_ump_tx_init(&tx, NULL), 0);
+	zassert_equal(midi1_ump_tx_encode(&tx, note_c, 0U, out, sizeof(out), NULL), 3);
+	zassert_equal(midi1_ump_tx_encode(&tx, note_c, 0U, out, sizeof(out), NULL), 3);
 }
 
 ZTEST(midi1_ump, test_tx_sysex7_common_rt_and_errors)
@@ -287,14 +385,14 @@ ZTEST(midi1_ump, test_tx_sysex7_common_rt_and_errors)
 	uint8_t out[MIDI1_UMP_TX_MAX_BYTES];
 	uint8_t payload[6] = {0x7EU, 0x7FU, 0x06U, 0x01U, 0x02U, 0x03U};
 	bool is_rt = false;
+	struct midi_ump pkt;
 	int n;
 
 	zassert_equal(midi1_ump_tx_init(&tx, &cfg), 0);
 
 	/* Complete 6-byte SysEx7 -> 8 wire bytes (F0 + 6 bytes + F7). */
-	n = midi1_ump_tx_encode(&tx,
-				midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_COMPLETE, 6U, payload), 0U,
-				out, sizeof(out), &is_rt);
+	pkt = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_COMPLETE, 6U, payload);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 8);
 	zassert_false(is_rt);
 	zassert_equal(out[0], MIDI1_SYSEX_START);
@@ -303,60 +401,60 @@ ZTEST(midi1_ump, test_tx_sysex7_common_rt_and_errors)
 	zassert_equal(out[7], MIDI1_SYSEX_END);
 
 	/* Multi-packet START -> CONTINUE -> END with interleaved RT clock. */
-	n = midi1_ump_tx_encode(&tx, midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_START, 2U, payload),
-				0U, out, sizeof(out), &is_rt);
+	pkt = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_START, 2U, payload);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 3);
 	zassert_equal(out[0], MIDI1_SYSEX_START);
 
-	n = midi1_ump_tx_encode(&tx, UMP_SYS_RT_COMMON(0U, UMP_SYS_TIMING_CLOCK, 0U, 0U), 0U, out,
-				sizeof(out), &is_rt);
+	pkt = UMP_SYS_RT_COMMON(0U, UMP_SYS_TIMING_CLOCK, 0U, 0U);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 1);
 	zassert_true(is_rt);
 	zassert_equal(out[0], UMP_SYS_TIMING_CLOCK);
 
-	n = midi1_ump_tx_encode(&tx,
-				midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_CONTINUE, 2U, &payload[2]),
-				0U, out, sizeof(out), &is_rt);
+	pkt = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_CONTINUE, 2U, &payload[2]);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 2);
 	zassert_equal(out[0], 0x06U);
 	zassert_equal(out[1], 0x01U);
 
-	n = midi1_ump_tx_encode(&tx, midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_END, 1U, &payload[4]),
-				0U, out, sizeof(out), &is_rt);
+	pkt = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_END, 1U, &payload[4]);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 2);
 	zassert_equal(out[0], 0x02U);
 	zassert_equal(out[1], MIDI1_SYSEX_END);
 
 	/* CONTINUE or END outside an active SysEx must fail with -EINVAL. */
-	n = midi1_ump_tx_encode(&tx, midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_END, 0U, NULL), 0U,
-				out, sizeof(out), &is_rt);
+	pkt = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_END, 0U, NULL);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, -EINVAL);
 
 	/* Pitch bend & Song Position builders encode LSB then MSB. */
-	n = midi1_ump_tx_encode(&tx, midi_msg_pitch_bend(0U, 1U, MIDI_MSG_PITCH_BEND_CENTER), 0U,
-				out, sizeof(out), &is_rt);
+	pkt = ump_midi1_pitch_bend(0U, 1U, UMP_MIDI1_PITCH_BEND_CENTER);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 3);
 	zassert_equal(out[0], 0xE1U);
 	zassert_equal(out[1], 0x00U);
 	zassert_equal(out[2], 0x40U);
 
-	n = midi1_ump_tx_encode(&tx, midi_msg_song_position(0U, 0x1234U), 0U, out, sizeof(out),
-				&is_rt);
+	pkt = ump_sys_song_position(0U, TEST_SONG_POS);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 3);
 	zassert_equal(out[0], UMP_SYS_SONG_POSITION);
 	zassert_equal(out[1], 0x34U);
 	zassert_equal(out[2], 0x24U);
 
 	/* Buffer too small -> -ENOBUFS. */
-	struct midi_ump note_on =
-		UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_MIDDLE_C, 100U);
-
-	n = midi1_ump_tx_encode(&tx, note_on, 0U, out, 2U, &is_rt);
+	pkt = UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_MIDDLE_C, 100U);
+	n = midi1_ump_tx_encode(&tx, pkt, 0U, out, 2U, &is_rt);
 	zassert_equal(n, -ENOBUFS);
 
 	/* Unsupported UMP message type (MT=4 MIDI 2.0) -> -ENOTSUP. */
 	struct midi_ump midi2_ump = {
-		.data = {(uint32_t)UMP_MT_MIDI2_CHANNEL_VOICE << 28U, 0U, 0U, 0U}};
+		.data = {(uint32_t)FIELD_PREP(TEST_UMP_MT_MASK, UMP_MT_MIDI2_CHANNEL_VOICE), 0U, 0U,
+			 0U},
+	};
+
 	n = midi1_ump_tx_encode(&tx, midi2_ump, 0U, out, sizeof(out), &is_rt);
 	zassert_equal(n, -ENOTSUP);
 }

@@ -23,10 +23,9 @@
 #include <string.h>
 
 #include <zephyr/audio/midi.h>
-#include <zephyr/audio/midi_msg.h>
+#include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/midi.h>
-#include <zephyr/drivers/midi/midi1_ump.h>
 #include <zephyr/drivers/serial/uart_emul.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
@@ -264,7 +263,7 @@ ZTEST(midi_uart, test_api_error_paths_sysex_and_ops_clear)
 	struct rx_capture cap;
 	struct midi_stats stats;
 	uint8_t wire[16];
-	uint8_t unpacked[MIDI_MSG_SYSEX7_MAX_BYTES];
+	uint8_t unpacked[UMP_SYSEX7_MAX_BYTES];
 	const uint8_t sysex_payload[6] = {0x7EU, 0x7FU, 0x06U, 0x01U, 0x02U, 0x03U};
 	const uint8_t note_on_bytes[] = {0x90U, TEST_NOTE_MIDDLE_C, TEST_VELOCITY_DEFAULT};
 	struct midi_ump midi2_ump = {
@@ -296,8 +295,8 @@ ZTEST(midi_uart, test_api_error_paths_sysex_and_ops_clear)
 	zassert_equal(uart_emul_get_tx_data(euart0, wire, sizeof(wire)), 0U);
 
 	/* SysEx7 COMPLETE(6) round-trip: TX to wire bytes, then feed back into RX. */
-	sysex_ump = midi_msg_sysex7_pack(0U, MIDI_MSG_SYSEX7_COMPLETE, sizeof(sysex_payload),
-					 sysex_payload);
+	sysex_ump = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_COMPLETE, sizeof(sysex_payload),
+					  sysex_payload);
 	zassert_equal(midi_set_ops(midi0, &test_midi_ops, &cap), 0);
 	zassert_equal(midi_send(midi0, sysex_ump), 0);
 	k_msleep(TEST_WAIT_WORKQ_MS);
@@ -313,8 +312,8 @@ ZTEST(midi_uart, test_api_error_paths_sysex_and_ops_clear)
 
 	zassert_equal(cap.count, 1U);
 	zassert_equal(UMP_MT(cap.packets[0]), UMP_MT_DATA_64);
-	zassert_equal(MIDI_MSG_SYSEX7_STATUS(cap.packets[0]), MIDI_MSG_SYSEX7_COMPLETE);
-	zassert_equal(midi_msg_sysex7_unpack(cap.packets[0], unpacked, sizeof(unpacked)), 6);
+	zassert_equal(UMP_SYSEX7_STATUS(cap.packets[0]), UMP_SYSEX7_COMPLETE);
+	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[0], unpacked, sizeof(unpacked)), 6);
 	zassert_mem_equal(unpacked, sysex_payload, sizeof(sysex_payload));
 
 	/* Clearing ops suppresses further callback delivery. */

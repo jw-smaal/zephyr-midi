@@ -1,0 +1,17 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+description: Hardware counter-backed MIDI clock generator
+
+compatible: "zephyr,midi-clock-gen"
+
+properties:
+  counter:
+    type: phandle
+    required: true
+    description: Hardware counter device used to schedule clock pulses.
+
+  ppqn:
+    type: int
+    default: 24
+    description: Pulses per quarter note (defaults to 24 for standard MIDI clock).

@@ -1,0 +1,38 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxc242.overlay
+ * @brief Devicetree overlay for the MIDI clock measurement sample on FRDM-MCXC242.
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-06
+ */
+
+/ {
+	aliases {
+		midi-uart = &lpuart1;
+	};
+
+	midi_clock_meas_0: midi-clock-meas-0 {
+		compatible = "zephyr,midi-clock-meas";
+		counter = <&pit0_channel1>;
+		ppqn = <24>;
+		status = "okay";
+	};
+};
+
+&lpuart1 {
+	status = "okay";
+	current-speed = <31250>;
+};
+
+&pit0 {
+	status = "okay";
+};
+
+&pit0_channel1 {
+	status = "okay";
+};

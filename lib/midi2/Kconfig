@@ -1,0 +1,9 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+config MIDI2_MIDI1_UMP
+	bool "MIDI 1.0 byte-stream UMP translation"
+	help
+	  Transport-independent library translating between MIDI 1.0 serial
+	  byte streams (running status, interleaved System Real-Time, and
+	  SysEx) and Universal MIDI Packets (UMP MT=1, MT=2, and MT=3 SysEx7).

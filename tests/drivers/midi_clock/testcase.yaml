@@ -1,0 +1,12 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  drivers.midi_clock:
+    tags:
+      - drivers
+      - midi_clock
+    platform_allow:
+      - qemu_cortex_m0
+    integration_platforms:
+      - qemu_cortex_m0

@@ -22,9 +22,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/midi.h>
-#include <zephyr/drivers/midi/midi1_ump.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
