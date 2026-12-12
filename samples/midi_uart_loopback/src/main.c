@@ -47,10 +47,23 @@
 #define LOOPBACK_SYSEX_SIX_LEN        6U
 #define LOOPBACK_SYSEX_LONG_LEN       13U
 #define LOOPBACK_RT_EXPECTED_COUNT    4U
+#define LOOPBACK_STRESS_SYSEX_LEN     512U
+#define LOOPBACK_STRESS_RT_PERIOD_MS  10
+#define LOOPBACK_STRESS_RETRY_MS      2
+#define LOOPBACK_STRESS_MAX_LAT_US    2500U
+#define LOOPBACK_SYSEX_MFG_EDU        0x7DU
+#define LOOPBACK_MIDI_DATA_MASK       0x7FU
 
 struct loopback_ctx {
 	struct k_msgq rx_umps;
 	struct midi_ump rx_buf[LOOPBACK_RX_QUEUE_DEPTH];
+	const struct device *midi_dev;
+	bool stress_active;
+	volatile uint32_t rt_tx_cycle;
+	volatile uint32_t rt_sent;
+	volatile uint32_t rt_send_errors;
+	uint32_t rt_lat_min_us;
+	uint32_t rt_lat_max_us;
 };
 
 static void loopback_rx_packet_cb(const struct device *dev, const struct midi_ump ump,
@@ -59,6 +72,20 @@ static void loopback_rx_packet_cb(const struct device *dev, const struct midi_um
 	struct loopback_ctx *ctx = (struct loopback_ctx *)user_data;
 
 	ARG_UNUSED(dev);
+
+	if (ctx->stress_active && UMP_MT(ump) == UMP_MT_SYS_RT_COMMON &&
+	    UMP_MIDI_STATUS(ump) == UMP_SYS_TIMING_CLOCK) {
+		uint32_t elapsed_cyc = k_cycle_get_32() - ctx->rt_tx_cycle;
+		uint32_t elapsed_us = k_cyc_to_us_near32(elapsed_cyc);
+
+		if (elapsed_us < ctx->rt_lat_min_us) {
+			ctx->rt_lat_min_us = elapsed_us;
+		}
+		if (elapsed_us > ctx->rt_lat_max_us) {
+			ctx->rt_lat_max_us = elapsed_us;
+		}
+	}
+
 	(void)k_msgq_put(&ctx->rx_umps, &ump, K_NO_WAIT);
 }
 
@@ -525,6 +552,243 @@ static int run_test_overrun_stats(const struct device *dev)
 	return 0;
 }
 
+static uint8_t stress_expected_byte(size_t offset)
+{
+	if (offset == 0U) {
+		return LOOPBACK_SYSEX_MFG_EDU;
+	}
+
+	return (uint8_t)(offset & LOOPBACK_MIDI_DATA_MASK);
+}
+
+static void stress_rt_timer_cb(struct k_timer *timer)
+{
+	struct loopback_ctx *ctx = (struct loopback_ctx *)k_timer_user_data_get(timer);
+	const struct midi_ump clock_ump = UMP_SYS_RT_COMMON(0U, UMP_SYS_TIMING_CLOCK, 0U, 0U);
+	int ret;
+
+	ctx->rt_tx_cycle = k_cycle_get_32();
+	ret = midi_send(ctx->midi_dev, clock_ump);
+	if (ret == 0) {
+		ctx->rt_sent++;
+	} else {
+		ctx->rt_send_errors++;
+	}
+}
+
+static int process_stress_ump(const struct midi_ump ump, size_t *rx_offset, uint32_t *rt_rx,
+			      bool *got_end)
+{
+	uint8_t mt = (uint8_t)UMP_MT(ump);
+
+	if (mt == UMP_MT_SYS_RT_COMMON && UMP_MIDI_STATUS(ump) == UMP_SYS_TIMING_CLOCK) {
+		(*rt_rx)++;
+		return 0;
+	}
+
+	if (mt == UMP_MT_DATA_64) {
+		uint8_t expected_status;
+		uint8_t chunk[UMP_SYSEX7_MAX_BYTES];
+		int chunk_len;
+
+		if (*rx_offset == 0U) {
+			expected_status = UMP_SYSEX7_START;
+		} else if ((*rx_offset + UMP_SYSEX7_MAX_BYTES) < LOOPBACK_STRESS_SYSEX_LEN) {
+			expected_status = UMP_SYSEX7_CONTINUE;
+		} else {
+			expected_status = UMP_SYSEX7_END;
+		}
+
+		if (UMP_SYSEX7_STATUS(ump) != expected_status) {
+			printk("  FAIL: stress SysEx7 status mismatch at offset %u (got %u, "
+			       "expected %u)\n",
+			       (unsigned int)*rx_offset, (unsigned int)UMP_SYSEX7_STATUS(ump),
+			       expected_status);
+			return -EIO;
+		}
+
+		chunk_len = midi1_ump_sysex7_unpack(ump, chunk, sizeof(chunk));
+		if (chunk_len < 0 || (*rx_offset + (size_t)chunk_len) > LOOPBACK_STRESS_SYSEX_LEN) {
+			printk("  FAIL: invalid stress SysEx7 chunk len %d at offset %u\n",
+			       chunk_len, (unsigned int)*rx_offset);
+			return -EIO;
+		}
+
+		for (int i = 0; i < chunk_len; i++) {
+			uint8_t expected = stress_expected_byte(*rx_offset + (size_t)i);
+
+			if (chunk[i] != expected) {
+				printk("  FAIL: stress payload mismatch at byte %u (got 0x%02X, "
+				       "expected 0x%02X)\n",
+				       (unsigned int)(*rx_offset + (size_t)i), chunk[i],
+				       expected);
+				return -EIO;
+			}
+		}
+
+		*rx_offset += (size_t)chunk_len;
+		if (expected_status == UMP_SYSEX7_END) {
+			*got_end = true;
+		}
+		return 0;
+	}
+
+	printk("  FAIL: unexpected UMP during stress (MT=0x%X w0=0x%08X)\n", mt, ump.data[0]);
+	return -EIO;
+}
+
+static int drain_stress_rx_nonblock(struct loopback_ctx *ctx, size_t *rx_offset, uint32_t *rt_rx,
+				    bool *got_end)
+{
+	struct midi_ump rx;
+
+	while (k_msgq_get(&ctx->rx_umps, &rx, K_NO_WAIT) == 0) {
+		int ret = process_stress_ump(rx, rx_offset, rt_rx, got_end);
+
+		if (ret < 0) {
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+static int run_test_stress_sysex_and_rt(const struct device *dev, struct loopback_ctx *ctx)
+{
+	struct k_timer rt_timer;
+	struct midi_stats stats;
+	size_t tx_offset = 0U;
+	size_t rx_offset = 0U;
+	uint32_t rt_rx = 0U;
+	uint32_t tx_retries = 0U;
+	bool got_end = false;
+	int ret = 0;
+
+	printk("[TEST 5] %uB SysEx saturation + ISR 0xF8 preemption & latency...\n",
+	       LOOPBACK_STRESS_SYSEX_LEN);
+
+	(void)midi_reset_stats(dev);
+	ctx->rt_sent = 0U;
+	ctx->rt_send_errors = 0U;
+	ctx->rt_lat_min_us = UINT32_MAX;
+	ctx->rt_lat_max_us = 0U;
+	ctx->stress_active = true;
+
+	k_timer_init(&rt_timer, stress_rt_timer_cb, NULL);
+	k_timer_user_data_set(&rt_timer, ctx);
+	k_timer_start(&rt_timer, K_MSEC(LOOPBACK_STRESS_RT_PERIOD_MS),
+		      K_MSEC(LOOPBACK_STRESS_RT_PERIOD_MS));
+
+	while (tx_offset < LOOPBACK_STRESS_SYSEX_LEN) {
+		uint8_t chunk[UMP_SYSEX7_MAX_BYTES];
+		size_t remaining = LOOPBACK_STRESS_SYSEX_LEN - tx_offset;
+		size_t chunk_len;
+		uint8_t status;
+		struct midi_ump tx;
+
+		if (remaining > UMP_SYSEX7_MAX_BYTES) {
+			chunk_len = UMP_SYSEX7_MAX_BYTES;
+		} else {
+			chunk_len = remaining;
+		}
+
+		if (tx_offset == 0U) {
+			status = UMP_SYSEX7_START;
+		} else if (remaining > UMP_SYSEX7_MAX_BYTES) {
+			status = UMP_SYSEX7_CONTINUE;
+		} else {
+			status = UMP_SYSEX7_END;
+		}
+
+		for (size_t i = 0U; i < chunk_len; i++) {
+			chunk[i] = stress_expected_byte(tx_offset + i);
+		}
+
+		tx = midi1_ump_sysex7_pack(0U, status, chunk_len, chunk);
+
+		while (true) {
+			ret = midi_send(dev, tx);
+			if (ret == 0) {
+				break;
+			}
+			if (ret != -ENOBUFS) {
+				printk("  FAIL: midi_send stress chunk failed (%d)\n", ret);
+				goto cleanup;
+			}
+			tx_retries++;
+			ret = drain_stress_rx_nonblock(ctx, &rx_offset, &rt_rx, &got_end);
+			if (ret < 0) {
+				goto cleanup;
+			}
+			k_msleep(LOOPBACK_STRESS_RETRY_MS);
+		}
+
+		tx_offset += chunk_len;
+		ret = drain_stress_rx_nonblock(ctx, &rx_offset, &rt_rx, &got_end);
+		if (ret < 0) {
+			goto cleanup;
+		}
+	}
+
+	k_timer_stop(&rt_timer);
+
+	while (!got_end || rt_rx < ctx->rt_sent) {
+		struct midi_ump rx;
+
+		ret = recv_ump(ctx, &rx);
+		if (ret < 0) {
+			goto cleanup;
+		}
+		ret = process_stress_ump(rx, &rx_offset, &rt_rx, &got_end);
+		if (ret < 0) {
+			goto cleanup;
+		}
+	}
+
+	ctx->stress_active = false;
+
+	if (rx_offset != LOOPBACK_STRESS_SYSEX_LEN) {
+		printk("  FAIL: received %u/%u SysEx bytes\n", (unsigned int)rx_offset,
+		       LOOPBACK_STRESS_SYSEX_LEN);
+		return -EIO;
+	}
+
+	if (ctx->rt_send_errors != 0U || ctx->rt_sent == 0U || rt_rx != ctx->rt_sent) {
+		printk("  FAIL: RT clocks sent=%u rx=%u errors=%u\n", ctx->rt_sent, rt_rx,
+		       ctx->rt_send_errors);
+		return -EIO;
+	}
+
+	if (ctx->rt_lat_max_us > LOOPBACK_STRESS_MAX_LAT_US) {
+		printk("  FAIL: RT latency %uus exceeded limit %uus\n", ctx->rt_lat_max_us,
+		       LOOPBACK_STRESS_MAX_LAT_US);
+		return -EIO;
+	}
+
+	ret = midi_get_stats(dev, &stats);
+	if (ret < 0) {
+		printk("  FAIL: midi_get_stats failed (%d)\n", ret);
+		return ret;
+	}
+
+	if (stats.rx_overruns != 0U || stats.tx_rt_overruns != 0U ||
+	    stats.tx_overruns != tx_retries) {
+		printk("  FAIL: unexpected overruns (rx=%u tx=%u retries=%u tx_rt=%u)\n",
+		       stats.rx_overruns, stats.tx_overruns, tx_retries, stats.tx_rt_overruns);
+		return -EIO;
+	}
+
+	printk("  PASS (sysex=%uB, rt=%u, lat=%u..%uus, tx_retries=%u)\n",
+	       (unsigned int)rx_offset, rt_rx, ctx->rt_lat_min_us, ctx->rt_lat_max_us,
+	       tx_retries);
+	return 0;
+
+cleanup:
+	k_timer_stop(&rt_timer);
+	ctx->stress_active = false;
+	return ret;
+}
+
 int main(void)
 {
 	const struct device *midi_dev = DEVICE_DT_GET(DT_NODELABEL(midi0));
@@ -537,6 +801,8 @@ int main(void)
 		return -ENODEV;
 	}
 
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.midi_dev = midi_dev;
 	k_msgq_init(&ctx.rx_umps, (char *)ctx.rx_buf, sizeof(struct midi_ump),
 		    LOOPBACK_RX_QUEUE_DEPTH);
 
@@ -576,10 +842,15 @@ int main(void)
 	if (run_test_overrun_stats(midi_dev) != 0) {
 		failed++;
 	}
+	if (run_test_stress_sysex_and_rt(midi_dev, &ctx) != 0) {
+		failed++;
+		k_msleep(LOOPBACK_INTER_TEST_SETTLE_MS);
+		(void)drain_stale_rx(&ctx);
+	}
 
 	printk("\nLOOPBACK SUMMARY: ");
 	if (failed == 0) {
-		printk("ALL 4 TESTS PASSED\n");
+		printk("ALL 5 TESTS PASSED\n");
 	} else {
 		printk("%d TEST(S) FAILED\n", failed);
 	}
