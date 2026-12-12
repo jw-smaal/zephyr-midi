@@ -57,20 +57,6 @@
 		counterch0 = &ctimer0;
 		counterch1 = &ctimer1;
 	};
-	/* Zephyr USB MIDI2.0 driver */ 
-	usb_midi: usb_midi {
-		compatible = "zephyr,midi2-device";
-		status = "okay";
-		#address-cells = <1>;
-		#size-cells = <1>;
-		label = "Zephyr USB-MIDI";
-
-		midi_in_out@0 {
-			reg = <0 1>;
-			protocol = "midi1-up-to-128b";
-			label = "MIDI-IN-OUT";
-		};
-	};
 };
 
 /* EOF */

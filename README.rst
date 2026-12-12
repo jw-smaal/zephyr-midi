@@ -5,10 +5,10 @@ Zephyr module for building MIDI 1.0 serial (DIN / UART) instruments,
 controllers, monitors, and clock devices using Zephyr's Universal MIDI Packet
 (``struct midi_ump``) types.
 
-What You Can Build With This Module
------------------------------------
+Module Components
+-----------------
 
-* **DIN / UART MIDI devices** (``drivers/midi``): Send and receive MIDI 1.0
+* **DIN / UART MIDI driver** (``drivers/midi``): Send and receive MIDI 1.0
   messages over a 31250 baud UART using ``<zephyr/drivers/midi.h>``.
 * **MIDI 1.0 byte-stream translation** (``lib/midi2``): Translate between
   serial MIDI 1.0 byte streams (running status, interleaved System Real-Time,
@@ -17,9 +17,37 @@ What You Can Build With This Module
 * **UMP message dispatch** (``lib/midi_msg``): Route incoming ``struct midi_ump``
   packets (from UART, USB MIDI, or network MIDI) to per-message application
   callbacks using ``<zephyr/audio/midi_msg.h>``.
+* **Port-oriented MIDI 1.0 helpers** (``<zephyr/audio/midi_port.h>``): Inline
+  wrappers for sending Channel Voice and System Real-Time messages on a bound
+  ``struct midi_port`` using MIDI channels 1 to 16.
 * **MIDI clock generators and tempo trackers** (``drivers/midi_clock``):
   Generate 24 PPQN master clocks or measure external MIDI clock tempo using
   hardware counters via ``<zephyr/drivers/midi_clock/*.h>``.
+* **Harmony and note utilities** (``lib/harmonic``): Chord and scale
+  recognition, note name formatting, and MIDI-to-frequency lookup tables via
+  ``<zephyr/midi1/harmonic.h>``, ``<zephyr/midi1/note.h>``, and
+  ``<zephyr/midi1/midi_freq_table.h>``.
+
+Hardware Reference
+------------------
+
+MIDI 1.0 uses a 5 mA current loop. Most modern 3.3 V microcontrollers cannot
+source or sink sufficient current on a UART TX pin to drive a MIDI OUT port
+directly, so an external output buffer is required.
+
+The ``documentation/`` directory includes a 3.3 V MIDI 1.0 DIN interface
+schematic that uses a two-transistor output buffer stage for MIDI OUT and an
+opto-isolated input for MIDI IN:
+
+* ``documentation/MIDI1_interface_for_3v3.pdf`` (and ``.png``)
+* ``documentation/MIDI1_arp_phase_shift.png``
+
+.. warning::
+
+   Most off-the-shelf Arduino MIDI shields are designed for 5 V logic only.
+   Connecting a 5 V-only MIDI shield to a 3.3 V-only development board (such
+   as the NXP FRDM series) can permanently damage the microcontroller. Verify
+   that any shield or interface circuit operates at 3.3 V before connecting it.
 
 Workspace Setup (west.yml)
 --------------------------
@@ -55,23 +83,73 @@ Attach a MIDI port as a child node of a 31250 baud UART:
        };
    };
 
+Sending MIDI Messages (midi_port.h)
+-----------------------------------
+
+If you just want to send notes or controller values without building UMP
+packets by hand, include ``<zephyr/audio/midi_port.h>``. Pick your MIDI
+device and channel (1 to 16) once, then call the short helper functions:
+
+.. code-block:: c
+
+   #include <zephyr/device.h>
+   #include <zephyr/kernel.h>
+   #include <zephyr/audio/midi_port.h>
+
+   const struct device *midi_dev = DEVICE_DT_GET(DT_NODELABEL(midi0));
+   struct midi_port port;
+
+   /* Bind midi0 to MIDI channel 1 (channels are 1 to 16) */
+   midi_port_init(&port, midi_dev, 1);
+
+   /* Play middle C (note 60) at velocity 100, then release it */
+   midi_port_note_on(&port, 60, 100);
+   k_msleep(500);
+   midi_port_note_off(&port, 60, 0);
+
+   /* Send Control Change (CC 74 = 64) or switch to channel 2 */
+   midi_port_control_change(&port, 74, 64);
+   midi_port_set_channel(&port, 2);
+
+Other helpers in ``midi_port.h`` cover Program Change, Pitch Bend,
+Aftertouch, All Notes Off, and Real-Time Clock / Start / Stop.
+
 Samples
 -------
 
-* ``samples/midi_uart_thru``: Forward incoming MIDI IN messages to MIDI OUT (software MIDI THRU).
+Driver and clock samples (hardware-verified on ``frdm_mcxc242``,
+``frdm_mcxc444``, ``frdm_mcxe31b``, ``frdm_mcxn947/mcxn947/cpu0``, and
+``frdm_rw612``):
+
+* ``samples/midi_uart_thru``: Forward incoming MIDI IN messages to MIDI OUT
+  (software MIDI THRU).
 * ``samples/midi_uart_dump``: Print incoming MIDI messages to the console.
-* ``samples/midi_uart_loopback``: Loopback test between TX and RX.
+* ``samples/midi_uart_loopback``: Self-checking hardware loopback test between
+  MIDI OUT and MIDI IN.
 * ``samples/clock_generator``: Output a 120.00 BPM MIDI clock on ``midi0``.
 * ``samples/clock_measurement``: Measure external MIDI clock BPM on ``midi0``.
+
+Application samples:
+
+* ``samples/chord_display``: Real-time MIDI chord and scale analyser on a TFT
+  LCD (``frdm_rw612`` with ``lcd_par_s035_spi``).
+* ``samples/midi1_joystick``: Analogue joystick MIDI controller
+  (``frdm_rw612``, ``frdm_mcxn947/mcxn947/cpu0``).
+* ``samples/midi1_arp_phase_shift``: Phasing arpeggiator reference application
+  targeting small-footprint MCUs (``frdm_mcxc242``).
 
 Running the Tests
 -----------------
 
-With ``zephyr-midi`` in your ``west.yml`` manifest:
+With ``zephyr-midi`` in your ``west.yml`` manifest, run the full test suite
+from the ``zephyr-midi`` repository directory using Twister:
 
 .. code-block:: console
 
-   west build -b qemu_cortex_m3 -p always tests/lib/midi1_ump && west build -t run
-   west build -b qemu_cortex_m3 -p always tests/lib/midi_msg && west build -t run
-   west build -b qemu_cortex_m3 -p always tests/drivers/midi_uart && west build -t run
-   west build -b qemu_cortex_m0 -p always tests/drivers/midi_clock && west build -t run
+   west twister -T tests -p qemu_cortex_m3 -p qemu_cortex_m0 --integration
+
+To run a single test suite (for example, the UART driver tests):
+
+.. code-block:: console
+
+   west twister -T tests/drivers/midi_uart -p qemu_cortex_m3
