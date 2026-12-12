@@ -7,6 +7,7 @@ if(ZEPHYR_BASE)
 
   add_subdirectory(lib/midi_msg)
   add_subdirectory(lib/midi2)
+  add_subdirectory(lib/harmonic)
   add_subdirectory(drivers/midi)
   add_subdirectory(drivers/midi_clock)
 endif()

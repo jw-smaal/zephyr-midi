@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config MIDI_JOYSTICK_CHANNEL
+	int "MIDI channel to transmit on (1-16)"
+	default 1
+	range 1 16
+	help
+	  MIDI 1.0 channel number (1 to 16) used for joystick output messages.
+
+source "Kconfig.zephyr"
