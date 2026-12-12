@@ -1,0 +1,39 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxn947_mcxn947_cpu0.overlay
+ * @brief Devicetree overlay for the MIDI clock measurement sample on FRDM-MCXN947.
+ *
+ * Binds midi0 to Flexcomm2 LPUART2 (Arduino D0/D1) at 31250 baud and uses
+ * CTIMER1 for clock measurement.
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-12
+ */
+
+/ {
+	midi_clock_meas_0: midi-clock-meas-0 {
+		compatible = "zephyr,midi-clock-meas";
+		counter = <&ctimer1>;
+		ppqn = <24>;
+		status = "okay";
+	};
+};
+
+&flexcomm2_lpuart2 {
+	status = "okay";
+	current-speed = <31250>;
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+		status = "okay";
+	};
+};
+
+&ctimer1 {
+	status = "okay";
+};

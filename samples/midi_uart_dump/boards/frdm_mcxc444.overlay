@@ -1,0 +1,39 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxc444.overlay
+ * @brief Devicetree overlay for MIDI UART samples on NXP FRDM-MCXC444.
+ *
+ * Binds midi0 to LPUART1 on mikroBUS pins PTE0 (TX) and PTE1 (RX) at
+ * 31250 baud. Console output remains on LPUART0 (115200 baud).
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-12
+ */
+
+&lpuart1 {
+	status = "okay";
+	current-speed = <31250>;
+	pinctrl-0 = <&pinmux_lpuart1>;
+	pinctrl-names = "default";
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+		status = "okay";
+	};
+};
+
+&pinctrl {
+	pinmux_lpuart1: pinmux_lpuart1 {
+		group0 {
+			pinmux = <LPUART1_TX_PTE0>,
+				 <LPUART1_RX_PTE1>;
+			drive-strength = "high";
+			slew-rate = "fast";
+		};
+	};
+};
