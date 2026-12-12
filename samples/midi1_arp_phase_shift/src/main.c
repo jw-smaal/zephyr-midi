@@ -12,9 +12,9 @@
 #include <zephyr/kernel.h>
 #include <stdlib.h>
 #include <zephyr/device.h>
-#include <zephyr/audio/midi.h>
 #include <zephyr/audio/midi_msg.h>
 #include <zephyr/drivers/midi.h>
+#include <zephyr/midi1/channel.h>
 #include <zephyr/drivers/midi_clock/midi_clock_gen.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/input/input.h>
@@ -27,9 +27,7 @@
 
 LOG_MODULE_REGISTER(midi1_arp_phase_app, LOG_LEVEL_INF);
 
-#define ARP_UMP_GROUP		0U
 #define TARGET_BPM		CONFIG_MIDI1_ARP_TARGET_BPM
-#define MY_MIDI1_CHAN		(CONFIG_MIDI1_ARP_CHANNEL - 1)
 #define MIDI_CC_MOD_WHEEL	1U
 #define MIDI_CC_SUSTAIN		64U
 /* #define DRIFT_CYCLE 8 */
@@ -47,6 +45,7 @@ static const struct gpio_dt_spec tempo_led = GPIO_DT_SPEC_GET(DT_ALIAS(led2), gp
 
 /* MIDI Devices */
 static const struct device *midi_serial;
+static struct midi1_channel midi_ch;
 static const struct device *midi_clock_dev;
 
 /* State & Synchronisation */
@@ -109,23 +108,13 @@ void arp_step_handler(struct k_work *work)
 	result = arp_tick(&arp);
 
 	if (result.base_triggered) {
-		(void)midi_send(midi_serial,
-				UMP_MIDI1_CHANNEL_VOICE(ARP_UMP_GROUP, UMP_MIDI_NOTE_OFF,
-							MY_MIDI1_CHAN, current_base, 0U));
-		(void)midi_send(midi_serial,
-				UMP_MIDI1_CHANNEL_VOICE(ARP_UMP_GROUP, UMP_MIDI_NOTE_ON,
-							MY_MIDI1_CHAN, result.base_pitch,
-							result.velocity));
+		midi1_note_off(&midi_ch, current_base, 0U);
+		midi1_note_on(&midi_ch, result.base_pitch, result.velocity);
 	}
 
 	if (result.high_triggered) {
-		(void)midi_send(midi_serial,
-				UMP_MIDI1_CHANNEL_VOICE(ARP_UMP_GROUP, UMP_MIDI_NOTE_OFF,
-							MY_MIDI1_CHAN, current_high, 0U));
-		(void)midi_send(midi_serial,
-				UMP_MIDI1_CHANNEL_VOICE(ARP_UMP_GROUP, UMP_MIDI_NOTE_ON,
-							MY_MIDI1_CHAN, result.high_pitch,
-							result.velocity));
+		midi1_note_off(&midi_ch, current_high, 0U);
+		midi1_note_on(&midi_ch, result.high_pitch, result.velocity);
 	}
 
 	is_running = arp_is_running(&arp);
@@ -133,14 +122,10 @@ void arp_step_handler(struct k_work *work)
 	/* Global silence check (only trigger once when stopping) */
 	if (!is_running && was_running) {
 		if (current_base > 0) {
-			(void)midi_send(midi_serial,
-					UMP_MIDI1_CHANNEL_VOICE(ARP_UMP_GROUP, UMP_MIDI_NOTE_OFF,
-								MY_MIDI1_CHAN, current_base, 0U));
+			midi1_note_off(&midi_ch, current_base, 0U);
 		}
 		if (current_high > 0) {
-			(void)midi_send(midi_serial,
-					UMP_MIDI1_CHANNEL_VOICE(ARP_UMP_GROUP, UMP_MIDI_NOTE_OFF,
-								MY_MIDI1_CHAN, current_high, 0U));
+			midi1_note_off(&midi_ch, current_high, 0U);
 		}
 	}
 
@@ -157,8 +142,7 @@ void clock_tick_callback(const struct device *clk_dev, void *user_data)
 	ARG_UNUSED(clk_dev);
 	ARG_UNUSED(user_data);
 
-	(void)midi_send(midi_serial,
-			UMP_SYS_RT_COMMON(ARP_UMP_GROUP, UMP_SYS_TIMING_CLOCK, 0U, 0U));
+	midi1_clock(&midi_ch);
 	k_work_submit(&arp_step_work);
 
 	if (++beat_pulses >= TEMPO_LED_TOGGLE_PULSES) {
@@ -273,6 +257,11 @@ int main(void)
 	midi_clock_dev = DEVICE_DT_GET_ANY(zephyr_midi_clock_gen);
 	if (!device_is_ready(midi_serial) || !device_is_ready(midi_clock_dev)) {
 		return -ENODEV;
+	}
+
+	err = midi1_channel_init(&midi_ch, midi_serial, CONFIG_MIDI1_ARP_CHANNEL);
+	if (err < 0) {
+		return err;
 	}
 
 	/* 2. Logic Initialization */
