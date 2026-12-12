@@ -180,6 +180,33 @@ Application samples:
 * ``samples/midi1_arp_phase_shift``: Phasing arpeggiator reference application
   targeting small-footprint MCUs (``frdm_mcxc242``).
 
+Hardware Showcase
+-----------------
+
+Real-time chord and scale analyser (``samples/chord_display`` on ``frdm_rw612``
+with ``lcd_par_s035_spi``):
+
+.. image:: documentation/chord_display.png
+   :alt: Chord and scale analyser on FRDM-RW612 with TFT LCD
+   :width: 500px
+
+Analogue joystick MIDI controller (``samples/midi1_joystick``):
+
+.. image:: documentation/midi1_joystick.png
+   :alt: Analogue joystick MIDI controller
+   :width: 400px
+
+Phasing arpeggiator reference application (``samples/midi1_arp_phase_shift`` on
+``frdm_mcxc242``):
+
+.. image:: documentation/midi1_arp_phase_shift1.png
+   :alt: Phasing arpeggiator hardware setup (view 1)
+   :width: 400px
+
+.. image:: documentation/midi1_arp_phase_shift2.png
+   :alt: Phasing arpeggiator hardware setup (view 2)
+   :width: 400px
+
 Running the Tests
 -----------------
 
