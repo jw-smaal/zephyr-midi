@@ -65,23 +65,65 @@ Add ``zephyr-midi`` to your workspace ``west.yml`` manifest:
 Run ``west update``. West discovers ``zephyr/module.yml`` automatically, so no
 extra CMake flags are needed when building applications, samples, or tests.
 
-Devicetree Example
-------------------
+Quick Start
+-----------
 
-Attach a MIDI port as a child node of a 31250 baud UART:
+1. **Board overlay** (``boards/<board>.overlay`` or ``app.overlay``): attach a
+   MIDI port as a child node of a 31250 baud UART:
 
-.. code-block:: dts
+   .. code-block:: dts
 
-   &uart1 {
-       current-speed = <31250>;
-       status = "okay";
+      &uart1 {
+          current-speed = <31250>;
+          status = "okay";
 
-       midi0: midi {
-           compatible = "zephyr,midi-uart";
-           ump-group = <0>;
-           status = "okay";
-       };
-   };
+          midi0: midi {
+              compatible = "zephyr,midi-uart";
+              ump-group = <0>;
+              status = "okay";
+          };
+      };
+
+2. **Kconfig** (``prj.conf``): enable the MIDI driver and UART transport:
+
+   .. code-block:: ini
+
+      CONFIG_MIDI=y
+      CONFIG_MIDI_UART=y
+
+3. **Application** (``src/main.c``): send MIDI 1.0 messages using
+   ``<zephyr/audio/midi_port.h>``:
+
+   .. code-block:: c
+
+      #include <errno.h>
+      #include <zephyr/device.h>
+      #include <zephyr/kernel.h>
+      #include <zephyr/audio/midi_port.h>
+
+      int main(void)
+      {
+          const struct device *midi_dev = DEVICE_DT_GET(DT_NODELABEL(midi0));
+          struct midi_port port;
+
+          if (!device_is_ready(midi_dev)) {
+              return -ENODEV;
+          }
+
+          /* Bind midi0 to MIDI channel 1 (channels are 1 to 16) */
+          midi_port_init(&port, midi_dev, 1);
+
+          /* Play middle C (note 60) at velocity 100, then release it */
+          midi_port_note_on(&port, 60, 100);
+          k_msleep(500);
+          midi_port_note_off(&port, 60, 0);
+
+          /* Send Control Change (CC 74 = 64) or switch to channel 2 */
+          midi_port_control_change(&port, 74, 64);
+          midi_port_set_channel(&port, 2);
+
+          return 0;
+      }
 
 Sending MIDI Messages (midi_port.h)
 -----------------------------------
