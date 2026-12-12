@@ -106,6 +106,12 @@ static int midi_clock_meas_cntr_init(const struct device *dev)
 		return -EINVAL;
 	}
 
+	/*
+	 * Query hardware count direction once at init. Some peripherals count
+	 * up (for example NXP CTIMER on RW612 and MCXN947), whereas others
+	 * count down (for example NXP PIT on K64F, MCXC242, MCXC444, and
+	 * MCXE31B).
+	 */
 	data->count_up = counter_is_counting_up(cfg->counter_dev);
 
 	top_cfg.ticks = data->max_top_ticks;
@@ -149,6 +155,11 @@ static void midi_clock_meas_cntr_pulse(const struct device *dev)
 		return;
 	}
 
+	/*
+	 * Compute elapsed ticks across wraparound according to hardware count
+	 * direction: up-counters (e.g. CTIMER) wrap from max_top_ticks to 0,
+	 * whereas down-counters (e.g. NXP PIT) wrap from 0 to max_top_ticks.
+	 */
 	if (data->count_up) {
 		if (now_ticks >= data->last_ts_ticks) {
 			interval_ticks = now_ticks - data->last_ts_ticks;
