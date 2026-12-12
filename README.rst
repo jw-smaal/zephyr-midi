@@ -1,44 +1,46 @@
 zephyr-midi
 ===========
 
-Out-of-tree Zephyr module providing transport-independent MIDI Universal MIDI
-Packet (UMP) message helpers, MIDI 1.0 serial byte-stream translation, and a
-UART MIDI 1.0 device driver built on Zephyr's existing
-``<zephyr/audio/midi.h>`` definitions.
+Zephyr module for building MIDI 1.0 serial (DIN / UART) instruments,
+controllers, monitors, and clock devices using Zephyr's Universal MIDI Packet
+(``struct midi_ump``) types.
 
-Scope
------
+What You Can Build With This Module
+-----------------------------------
 
-This module is structured to match upstream Zephyr directory conventions and
-currently includes:
+* **DIN / UART MIDI devices** (``drivers/midi``): Send and receive MIDI 1.0
+  messages over a 31250 baud UART using ``<zephyr/drivers/midi.h>``.
+* **MIDI 1.0 byte-stream translation** (``lib/midi2``): Translate between
+  serial MIDI 1.0 byte streams (running status, interleaved System Real-Time,
+  System Common, and SysEx) and ``struct midi_ump`` packets using
+  ``<zephyr/audio/midi1_ump.h>``.
+* **UMP message dispatch** (``lib/midi_msg``): Route incoming ``struct midi_ump``
+  packets (from UART, USB MIDI, or network MIDI) to per-message application
+  callbacks using ``<zephyr/audio/midi_msg.h>``.
+* **MIDI clock generators and tempo trackers** (``drivers/midi_clock``):
+  Generate 24 PPQN master clocks or measure external MIDI clock tempo using
+  hardware counters via ``<zephyr/drivers/midi_clock/*.h>``.
 
-* ``lib/midi_msg`` (``<zephyr/audio/midi_msg.h>``): Transport-independent UMP
-  message constructors, SysEx7 pack/unpack helpers, and a stateless callback
-  dispatcher (``midi_msg_dispatch()``) usable with USB MIDI 2.0, Network
-  MIDI 2.0, and UART MIDI.
-* ``lib/midi2`` (``<zephyr/audio/midi1_ump.h>``): Transport-independent MIDI 1.0
-  byte-stream to/from ``struct midi_ump`` translation supporting running status,
-  interleaved System Real-Time messages, System Common messages, and SysEx7
-  (MT=3) framing (aligned with upstream Zephyr PR #128374).
-* ``drivers/midi``: Generic ``DEVICE_API(midi, ...)`` driver interface and an
-  interrupt-driven UART MIDI 1.0 backend (``zephyr,midi-uart``, aligned with
-  upstream Zephyr PR #128377).
-* ``drivers/midi_clock`` (``<zephyr/drivers/midi_clock/*.h>``): Transport-agnostic
-  MIDI clock generator (``zephyr,midi-clock-gen``), clock measurement
-  (``zephyr,midi-clock-meas``), and fixed-point BPM/interval math helpers backed
-  by Zephyr hardware counters.
-* ``tests/``: ``ztest`` suites for ``midi_msg``, ``midi1_ump``, ``midi_uart``,
-  and ``midi_clock``.
-* ``samples/midi_uart_echo``: Minimal serial MIDI echo application.
-* ``samples/midi_uart_dump``: Receive-only console dump of MIDI 1.0 wire bytes.
-* ``samples/clock_generator`` and ``samples/clock_measurement``: Hardware
-  counter MIDI clock generator and measurement samples.
+Workspace Setup (west.yml)
+--------------------------
 
-Devicetree Usage
-----------------
+Add ``zephyr-midi`` to your workspace ``west.yml`` manifest:
 
-Declare the MIDI device as a child node of a UART controller configured for
-31250 baud:
+.. code-block:: yaml
+
+   projects:
+     - name: zephyr-midi
+       url: https://github.com/jw-smaal/zephyr-midi
+       revision: main
+       path: modules/lib/zephyr-midi
+
+Run ``west update``. West discovers ``zephyr/module.yml`` automatically, so no
+extra CMake flags are needed when building applications, samples, or tests.
+
+Devicetree Example
+------------------
+
+Attach a MIDI port as a child node of a 31250 baud UART:
 
 .. code-block:: dts
 
@@ -53,25 +55,23 @@ Declare the MIDI device as a child node of a UART controller configured for
        };
    };
 
-Building Tests and Samples
---------------------------
+Samples
+-------
 
-Pass the module root directory via ``ZEPHYR_EXTRA_MODULES`` when building with
-``west``. Run ``west build`` from the target test or sample directory:
+* ``samples/midi_uart_echo``: Echo incoming MIDI messages back to MIDI OUT.
+* ``samples/midi_uart_dump``: Print incoming MIDI messages to the console.
+* ``samples/midi_uart_loopback``: Loopback test between TX and RX.
+* ``samples/clock_generator``: Output a 120.00 BPM MIDI clock on ``midi0``.
+* ``samples/clock_measurement``: Measure external MIDI clock BPM on ``midi0``.
 
-.. code-block:: sh
+Running the Tests
+-----------------
 
-   cd tests/lib/midi_msg
-   west build -b qemu_cortex_m3 -p always \
-       -- -DZEPHYR_EXTRA_MODULES="$PWD/../../.."
-   west build -t run
+With ``zephyr-midi`` in your ``west.yml`` manifest:
 
-   cd ../../lib/midi1_ump
-   west build -b qemu_cortex_m3 -p always \
-       -- -DZEPHYR_EXTRA_MODULES="$PWD/../../.."
-   west build -t run
+.. code-block:: console
 
-   cd ../../drivers/midi_uart
-   west build -b qemu_cortex_m3 -p always \
-       -- -DZEPHYR_EXTRA_MODULES="$PWD/../../.."
-   west build -t run
+   west build -b qemu_cortex_m3 -p always tests/lib/midi1_ump && west build -t run
+   west build -b qemu_cortex_m3 -p always tests/lib/midi_msg && west build -t run
+   west build -b qemu_cortex_m3 -p always tests/drivers/midi_uart && west build -t run
+   west build -b qemu_cortex_m0 -p always tests/drivers/midi_clock && west build -t run

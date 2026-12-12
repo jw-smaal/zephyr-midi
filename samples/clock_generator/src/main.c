@@ -5,11 +5,10 @@
 
 /**
  * @file main.c
- * @brief Standalone MIDI clock generator sample using Zephyr UART directly.
+ * @brief MIDI clock generator sample using the MIDI UART driver.
  *
- * Generates a steady 120.00 BPM timing clock (24 PPQN) using the decoupled
- * midi_clock_gen driver and transmits 0xF8 bytes on MIDI OUT via the standard
- * Zephyr UART API.
+ * Generates a 120.00 BPM MIDI timing clock (24 PPQN) and transmits timing
+ * clock packets on MIDI OUT through the ``zephyr,midi-uart`` driver.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
  * @date 2026-12-06
@@ -17,18 +16,20 @@
 
 #include <errno.h>
 #include <stdint.h>
+
+#include <zephyr/audio/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/midi_clock/midi_clock_gen.h>
 #include <zephyr/drivers/midi_clock/midi_clock_math.h>
-#include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(midi_clock_gen_sample, LOG_LEVEL_INF);
 
-/** @brief MIDI System Real-Time Timing Clock status byte. */
-#define MIDI_RT_TIMING_CLOCK	0xF8U
+/** @brief UMP group used for transmitted timing clock packets. */
+#define CLOCK_UMP_GROUP		0U
 
 /** @brief Target tempo in scaled BPM (120.00 BPM). */
 #define TARGET_TEMPO_SBPM	12000U
@@ -41,17 +42,19 @@ LOG_MODULE_REGISTER(midi_clock_gen_sample, LOG_LEVEL_INF);
 
 static void clock_pulse_cb(const struct device *clk_dev, void *user_data)
 {
-	const struct device *uart_dev = (const struct device *)user_data;
+	const struct device *midi_dev = (const struct device *)user_data;
+	struct midi_ump clk_ump;
 
 	ARG_UNUSED(clk_dev);
 
-	uart_poll_out(uart_dev, MIDI_RT_TIMING_CLOCK);
+	clk_ump = UMP_SYS_RT_COMMON(CLOCK_UMP_GROUP, UMP_SYS_TIMING_CLOCK, 0U, 0U);
+	(void)midi_send(midi_dev, clk_ump);
 }
 
 int main(void)
 {
 	const struct device *clk_dev = DEVICE_DT_GET_ANY(zephyr_midi_clock_gen);
-	const struct device *uart_dev = DEVICE_DT_GET(DT_ALIAS(midi_uart));
+	const struct device *midi_dev = DEVICE_DT_GET(DT_NODELABEL(midi0));
 	char bpm_str[BPM_STR_BUF_LEN];
 	int err;
 
@@ -61,18 +64,16 @@ int main(void)
 	}
 
 	if (!device_is_ready(clk_dev)) {
-		LOG_ERR("MIDI clock generator device %s is not ready",
-			clk_dev->name);
+		LOG_ERR("MIDI clock generator device %s is not ready", clk_dev->name);
 		return -ENODEV;
 	}
 
-	if (!device_is_ready(uart_dev)) {
-		LOG_ERR("MIDI UART device %s is not ready", uart_dev->name);
+	if (!device_is_ready(midi_dev)) {
+		LOG_ERR("MIDI UART device %s is not ready", midi_dev->name);
 		return -ENODEV;
 	}
 
-	err = midi_clock_gen_register_callback(clk_dev, clock_pulse_cb,
-					       (void *)uart_dev);
+	err = midi_clock_gen_register_callback(clk_dev, clock_pulse_cb, (void *)midi_dev);
 	if (err != 0) {
 		LOG_ERR("Failed to register clock callback: %d", err);
 		return err;
@@ -84,10 +85,9 @@ int main(void)
 		return err;
 	}
 
-	(void)midi_clock_sbpm_to_str(midi_clock_gen_get_sbpm(clk_dev),
-				     bpm_str, sizeof(bpm_str));
-	LOG_INF("MIDI clock generator started at %s BPM (%u PPQN)",
-		bpm_str, midi_clock_gen_get_ppqn(clk_dev));
+	(void)midi_clock_sbpm_to_str(midi_clock_gen_get_sbpm(clk_dev), bpm_str, sizeof(bpm_str));
+	LOG_INF("MIDI clock generator started at %s BPM (%u PPQN)", bpm_str,
+		midi_clock_gen_get_ppqn(clk_dev));
 
 	while (true) {
 		k_msleep(MAIN_LOOP_SLEEP_MS);

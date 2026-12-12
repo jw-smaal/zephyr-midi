@@ -4,28 +4,22 @@ MIDI Clock Measurement Sample
 Overview
 ********
 
-Tracks the tempo of an external MIDI clock source such as a DAW, drum machine,
-or a second board running :file:`samples/clock_generator`. Each incoming
-``0xF8`` byte on ``midi-uart`` is fed into the measurement driver, which
-timestamps the pulse against a free-running hardware counter and logs the
-averaged BPM whenever it changes.
-
-This pattern forms the input stage for a MIDI-synced sequencer, arpeggiator,
-delay time tracker, or a clock-to-CV/gate bridge for modular gear.
+Measures the tempo of an external MIDI clock source (such as a DAW, drum
+machine, or a second board running :file:`samples/clock_generator`) connected
+to MIDI IN and prints the BPM to the console whenever it changes.
 
 Requirements
 ************
 
-- A board with a hardware timer supported by the Zephyr Counter API.
-- An interrupt-driven UART configured at 31250 baud (8N1) aliased as
-  ``midi-uart`` (see :file:`boards/frdm_mcxc242.overlay` for an example using
-  ``lpuart1`` and ``pit0_channel1``).
-- An external MIDI clock source connected to the UART RX pin.
+- A board with a hardware counter supported by Zephyr.
+- A UART configured at 31250 baud (8N1) with a ``zephyr,midi-uart`` child node
+  labelled ``midi0`` (see :file:`boards/frdm_mcxc242.overlay`).
+- An external MIDI clock source connected to the MIDI IN port.
 
 Building and Flashing
 *********************
 
-From the ``midi_clock`` module directory:
+With ``zephyr-midi`` listed in your ``west.yml`` manifest:
 
 .. code-block:: console
 
@@ -35,8 +29,8 @@ From the ``midi_clock`` module directory:
 Expected Output
 ***************
 
-Once enough consecutive pulses have been received to fill the averaging
-window, the console logs the tracked tempo whenever it changes:
+Once enough pulses have been received to fill the averaging window, the console
+prints the measured tempo whenever it changes:
 
 .. code-block:: console
 

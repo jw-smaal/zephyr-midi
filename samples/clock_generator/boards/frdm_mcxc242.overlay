@@ -12,10 +12,6 @@
  */
 
 / {
-	aliases {
-		midi-uart = &lpuart1;
-	};
-
 	midi_clock_gen_0: midi-clock-gen-0 {
 		compatible = "zephyr,midi-clock-gen";
 		counter = <&pit0_channel0>;
@@ -27,6 +23,12 @@
 &lpuart1 {
 	status = "okay";
 	current-speed = <31250>;
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+		status = "okay";
+	};
 };
 
 &pit0 {
