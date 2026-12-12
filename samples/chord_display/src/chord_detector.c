@@ -14,6 +14,7 @@
 LOG_MODULE_REGISTER(chord_detector, LOG_LEVEL_INF);
 
 #define MAX_SIMULTANEOUS_NOTES 16
+#define SCALE_RESET_TIMEOUT_MS 1000
 
 static bool active_notes[128];
 static harm_mask_t history_mask = 0;
@@ -32,10 +33,12 @@ static void update_chord_detection(void)
 {
 	uint8_t notes_to_check[MAX_SIMULTANEOUS_NOTES];
 	uint8_t count = 0;
+	harm_mask_t current_mask = 0;
 
 	for (uint8_t i = 0; i < 128 && count < MAX_SIMULTANEOUS_NOTES; i++) {
 		if (active_notes[i]) {
 			notes_to_check[count++] = i;
+			current_mask |= (1u << (i % 12));
 			history_mask |= (1u << (i % 12));
 		}
 	}
@@ -46,8 +49,8 @@ static void update_chord_detection(void)
 			LOG_INF("Detected: %s", last_chord_name);
 			update_chord_display(last_chord_name, strlen(last_chord_name));
 		}
-		/* Schedule reset after 3 seconds of silence */
-		k_work_reschedule(&reset_work, K_MSEC(3000));
+		/* Schedule reset after silence */
+		k_work_reschedule(&reset_work, K_MSEC(SCALE_RESET_TIMEOUT_MS));
 		return;
 	}
 
@@ -63,7 +66,8 @@ static void update_chord_detection(void)
 		LOG_INF("Detected Chord: %s", last_chord_name);
 		update_chord_display(last_chord_name, strlen(last_chord_name));
 
-		/* Also perform scale detection on history */
+		/* Reset history to the new chord and update scale detection */
+		history_mask = current_mask;
 		struct harm_scale_result results[3];
 		int found = harm_recognize_scale(history_mask, results, 3);
 		if (found > 0) {

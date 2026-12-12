@@ -58,7 +58,7 @@ Attach a MIDI port as a child node of a 31250 baud UART:
 Samples
 -------
 
-* ``samples/midi_uart_echo``: Echo incoming MIDI messages back to MIDI OUT.
+* ``samples/midi_uart_thru``: Forward incoming MIDI IN messages to MIDI OUT (software MIDI THRU).
 * ``samples/midi_uart_dump``: Print incoming MIDI messages to the console.
 * ``samples/midi_uart_loopback``: Loopback test between TX and RX.
 * ``samples/clock_generator``: Output a 120.00 BPM MIDI clock on ``midi0``.

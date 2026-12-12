@@ -36,3 +36,15 @@ prints the measured tempo whenever it changes:
 
    [00:00:00.001,000] <inf> midi_clock_meas_sample: Listening for incoming MIDI clock pulses (24 PPQN)
    [00:00:00.251,000] <inf> midi_clock_meas_sample: Measured incoming clock: 120.00 BPM
+
+Verified Boards
+***************
+
+Hardware-verified on the following boards:
+
+- ``frdm_mcxc242``
+- ``frdm_mcxc444``
+- ``frdm_mcxe31b``
+- ``frdm_mcxn947/mcxn947/cpu0``
+- ``frdm_rw612``
+

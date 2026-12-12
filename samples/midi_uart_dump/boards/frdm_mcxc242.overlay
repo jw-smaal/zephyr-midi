@@ -4,17 +4,16 @@
  */
 
 /**
- * @file frdm_mcxe31b.overlay
- * @brief Devicetree overlay for MIDI UART echo sample on NXP FRDM-MCXE31B.
+ * @file frdm_mcxc242.overlay
+ * @brief Devicetree overlay for MIDI UART samples on NXP FRDM-MCXC242.
  *
- * Binds midi0 to LPUART2 (PTA8 RX / PTA9 TX on Arduino header D0/D1) at
- * 31250 baud. The board console remains on LPUART5 (PTE3/PTE14, 115200 baud).
+ * Binds midi0 to LPUART1 at 31250 baud.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
- * @date 2026-12-05
+ * @date 2026-12-12
  */
 
-&lpuart_2 {
+&lpuart1 {
 	status = "okay";
 	current-speed = <31250>;
 

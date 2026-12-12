@@ -7,7 +7,7 @@ MIDI 1.0 Phasing Arpeggiator (Experimental)
 
 Overview
 ********
-This is a Phasing Arpeggiator sample with real-time hardware controls for BPM and a visual dashboard.
+This is a Phasing Arpeggiator reference application for ``zephyr-midi`` with real-time hardware controls for BPM and an OLED status display. It targets the FRDM-MCXC242 (64 KB Flash, 16 KB RAM) to demonstrate that the MIDI UART driver, MIDI clock generator, harmonic library, and user interface fit on smaller microcontrollers.
 
 Key Features:
 * **Modular Architecture:** Logic is separated into ``arp`` (sequencing), ``tempo`` (digital clock management), and ``display_mgr`` (OLED interface).
@@ -32,7 +32,7 @@ Key Features:
 
 Hardware Configuration
 **********************
-* **FRDM-MCXC242 (and similar boards):** 
+* **FRDM-MCXC242:** 
     * **Encoder Phase A:** Pin **D6**.
     * **Encoder Phase B:** Pin **D7**.
     * **Encoder Button:** Pin **D2**.
@@ -44,17 +44,17 @@ Hardware Configuration
 
 Requirements
 ************
-* A board with UART configured for MIDI, a hardware counter, an ADC, and an optional SSD1306 I2C display.
+* FRDM-MCXC242 with UART configured for MIDI (mikroBUS LPUART1), a hardware counter (PIT0), a rotary encoder, tactile buttons, and an SSD1306 I2C display.
 
 Building and Running
 ********************
-Build the experimental sample for the FRDM-MCXC242:
+``frdm_mcxc242`` is configured as the default board in ``CMakeLists.txt``:
 
 .. code-block:: bash
 
-   west build -b frdm_mcxc242 WORK-GIT/midi1_arp_phase_shift
+   west build -p always samples/midi1_arp_phase_shift
 
-Once flashed, use the rotary encoder to sweep the BPM and watch the OLED display update in real-time. Use SW2, SW3, and the D9 SHIFT button to explore the various phasing and additive musical patterns.
+Once flashed, use the rotary encoder to adjust the BPM and watch the OLED display update in real time. Use SW2, SW3, and the D10 SHIFT button to explore the phasing and additive musical patterns.
 
 
 

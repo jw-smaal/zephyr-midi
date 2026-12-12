@@ -53,6 +53,12 @@ Build the sample for the FRDM-RW612:
 
    west build -p always -b frdm_rw612 samples/midi1_joystick
 
+Or for the FRDM-MCXN947:
+
+.. code-block:: bash
+
+   west build -p always -b frdm_mcxn947/mcxn947/cpu0 samples/midi1_joystick
+
 Sample Output
 *************
 

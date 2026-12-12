@@ -4,6 +4,6 @@
 cmake_minimum_required(VERSION 3.20.0)
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(midi_uart_echo)
+project(midi_uart_thru)
 
 target_sources(app PRIVATE src/main.c)

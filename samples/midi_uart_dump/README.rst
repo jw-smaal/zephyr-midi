@@ -27,3 +27,14 @@ Run ``west build`` from this sample directory:
 
    west build -b frdm_mcxe31b -p always \
        -- -DZEPHYR_EXTRA_MODULES="$PWD/../.."
+
+Verified Boards
+---------------
+
+Hardware-verified on the following boards:
+
+* ``frdm_mcxc242``
+* ``frdm_mcxc444``
+* ``frdm_mcxe31b``
+* ``frdm_mcxn947/mcxn947/cpu0``
+* ``frdm_rw612``

@@ -3,12 +3,12 @@ Hardware Support
 
 :Author: Jan-Willem Smaal <usenet@gispen.org>
 
-This directory contains Devicetree overlays for the various boards supported by the Phasing Arpeggiator. Each overlay configures the necessary MIDI UART, Hardware Counters, and User Interface components (Rotary Encoder, OLED, and Buttons).
+This directory contains the Devicetree overlay and board configuration for the FRDM-MCXC242 target used by the Phasing Arpeggiator reference application. The overlay configures the MIDI UART, hardware counter, and user interface components (rotary encoder, OLED display, and buttons).
 
 User Interface Components
 *************************
 
-The Phasing Arpeggiator uses a standardized set of hardware controls across all supported boards.
+The Phasing Arpeggiator uses the following hardware controls on the FRDM-MCXC242.
 
 Rotary Encoder & OLED
 =====================
@@ -42,27 +42,13 @@ Visual Feedback (LEDs)
 * **Blue LED (LED2):** **Tempo Heartbeat** - flashes on every quarter note.
 * **Green LED (LED1):** Flashes briefly when the arpeggio is cleared.
 
-Supported Boards
-****************
+Supported Board
+***************
 
 +-----------------------+------------------+-----------------------------+
 | Board                 | Counter Device   | MIDI UART                   |
 +=======================+==================+=============================+
-| **FRDM-MCXC242**      | ``PIT0_CH0``     | ``LPUART1`` (MIKRObus)      |
-+-----------------------+------------------+-----------------------------+
-| **FRDM-K64F**         | ``PIT0_CH0``     | ``UART3``                   |
-+-----------------------+------------------+-----------------------------+
-| **FRDM-MCXA156**      | ``CTIMER0``      | ``LPUART1`` (MIKRObus)      |
-+-----------------------+------------------+-----------------------------+
-| **FRDM-MCXC444**      | ``PIT0_CH0``     | ``LPUART0``                 |
-+-----------------------+------------------+-----------------------------+
-| **FRDM-MCXW71**       | ``LPTMR0``       | ``LPUART0``                 |
-+-----------------------+------------------+-----------------------------+
-| **FRDM-RW612**        | ``CTIMER0``      | ``FLEXCOMM3``               |
-+-----------------------+------------------+-----------------------------+
-| **nRF5340 DK**        | ``TIMER0``       | ``UART1``                   |
-+-----------------------+------------------+-----------------------------+
-| **Nucleo F030R8**     | ``TIMERS1``      | ``USART1``                  |
+| **FRDM-MCXC242**      | ``PIT0_CH0``     | ``LPUART1`` (mikroBUS)      |
 +-----------------------+------------------+-----------------------------+
 
 .. note::

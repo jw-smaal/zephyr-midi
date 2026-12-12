@@ -5,7 +5,6 @@ sample:
 tests:
   sample.midi1_arp_phase_shift:
     platform_allow:
-      - frdm_k64f
       - frdm_mcxc242
     harness: console
     harness_config:

@@ -1,0 +1,25 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxc242.overlay
+ * @brief Devicetree overlay for MIDI UART samples on NXP FRDM-MCXC242.
+ *
+ * Binds midi0 to LPUART1 at 31250 baud.
+ *
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 2026-12-12
+ */
+
+&lpuart1 {
+	status = "okay";
+	current-speed = <31250>;
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+		status = "okay";
+	};
+};
