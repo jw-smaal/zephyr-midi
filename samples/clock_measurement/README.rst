@@ -93,6 +93,12 @@ DIN MIDI at 31250 baud (single-bit period = 32 us):
 
 Notes:
 
+- The Zephyr hardware-counter clock generator (``samples/clock_generator`` on
+  ``frdm_mcxe31b`` and ``frdm_mcxc242``) recorded the lowest jitter in this
+  comparison (6 us RMS, 35--39 us peak-to-peak), sitting near the 32 us
+  single-bit period floor of 31250 baud DIN MIDI. It matched the Arturia
+  KeyStep Pro and produced roughly 20x to 60x lower RMS jitter than the
+  tested synthesisers and step sequencers.
 - Between two crystal-clocked ``frdm_mcxe31b`` boards running at 120.00 BPM for
   1 h 54 m (~330,000 pulses), cumulative relative drift was 34 ms (~5 ppm).
 - The ``frdm_mcxc242`` internal 48 MHz HIRC oscillator has the same low
