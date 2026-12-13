@@ -278,6 +278,83 @@ ZTEST(midi_clock_drivers, test_gen_to_meas_loopback)
 		     measured_120, measured_60);
 }
 
+ZTEST(midi_clock_drivers, test_meas_jitter_stats_and_reset)
+{
+	const struct device *gen_dev =
+		DEVICE_DT_GET_ANY(zephyr_midi_clock_gen);
+	const struct device *meas_dev =
+		DEVICE_DT_GET_ANY(zephyr_midi_clock_meas);
+	struct loopback_ctx ctx = {
+		.meas_dev = meas_dev,
+		.pulse_count = ATOMIC_INIT(0),
+	};
+	struct midi_clock_meas_stats stats;
+	int err;
+
+	zassert_not_null(gen_dev, "Generator device not found");
+	zassert_not_null(meas_dev, "Measurement device not found");
+	zassert_equal(midi_clock_meas_get_stats(meas_dev, NULL), -EINVAL);
+
+	midi_clock_meas_reset(meas_dev);
+	zassert_false(midi_clock_meas_is_valid(meas_dev),
+		      "Expected invalid state after full reset");
+
+	err = midi_clock_meas_get_stats(meas_dev, &stats);
+	zassert_equal(err, 0);
+	zassert_equal(stats.sample_count, 0U);
+
+	err = midi_clock_gen_register_callback(gen_dev, test_loopback_cb, &ctx);
+	zassert_equal(err, 0);
+
+	err = midi_clock_gen_start_sbpm(gen_dev, TEST_SBPM_120);
+	zassert_equal(err, 0);
+
+	k_msleep(TEST_LOOPBACK_120_MS);
+
+	err = midi_clock_gen_stop(gen_dev);
+	zassert_equal(err, 0);
+
+	err = midi_clock_meas_get_stats(meas_dev, &stats);
+	zassert_equal(err, 0);
+	zassert_true(stats.sample_count > 1U,
+		     "Expected multiple interval samples, got %u",
+		     stats.sample_count);
+	zassert_true(stats.min_interval_us > 0U,
+		     "Expected non-zero min interval");
+	zassert_true(stats.min_interval_us <= stats.mean_interval_us,
+		     "min (%u) must be <= mean (%u)",
+		     stats.min_interval_us, stats.mean_interval_us);
+	zassert_true(stats.mean_interval_us <= stats.max_interval_us,
+		     "mean (%u) must be <= max (%u)",
+		     stats.mean_interval_us, stats.max_interval_us);
+	zassert_equal(stats.peak_to_peak_us,
+		      stats.max_interval_us - stats.min_interval_us,
+		      "peak_to_peak_us must equal max - min");
+	zassert_true(stats.rms_jitter_us <= stats.peak_to_peak_us,
+		     "rms (%u) must be <= peak-to-peak (%u)",
+		     stats.rms_jitter_us, stats.peak_to_peak_us);
+	zassert_true(stats.max_adj_diff_us <= stats.peak_to_peak_us,
+		     "adj_max (%u) must be <= peak-to-peak (%u)",
+		     stats.max_adj_diff_us, stats.peak_to_peak_us);
+
+	/*
+	 * reset_stats() clears jitter counters while keeping BPM sync valid.
+	 */
+	midi_clock_meas_reset_stats(meas_dev);
+	zassert_true(midi_clock_meas_is_valid(meas_dev),
+		     "reset_stats() must not invalidate BPM sync");
+	err = midi_clock_meas_get_stats(meas_dev, &stats);
+	zassert_equal(err, 0);
+	zassert_equal(stats.sample_count, 0U);
+
+	/*
+	 * Full reset() clears both BPM validity and jitter statistics.
+	 */
+	midi_clock_meas_reset(meas_dev);
+	zassert_false(midi_clock_meas_is_valid(meas_dev),
+		      "reset() must invalidate BPM sync");
+}
+
 ZTEST_SUITE(midi_clock_math, NULL, NULL, NULL, NULL, NULL);
 ZTEST_SUITE(midi_clock_drivers, NULL, NULL, NULL, midi_clock_drivers_after,
 	    NULL);

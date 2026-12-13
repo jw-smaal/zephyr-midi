@@ -29,6 +29,30 @@ extern "C" {
 #endif
 
 /**
+ * @brief Accumulated pulse-interval and jitter statistics.
+ *
+ * Metrics are computed in microseconds over all pulse intervals recorded
+ * since initialisation or the most recent call to
+ * midi_clock_meas_reset_stats() or midi_clock_meas_reset().
+ */
+struct midi_clock_meas_stats {
+	/** @brief Number of pulse intervals recorded in the current window. */
+	uint32_t sample_count;
+	/** @brief Mean pulse-to-pulse interval in microseconds. */
+	uint32_t mean_interval_us;
+	/** @brief Shortest pulse-to-pulse interval in microseconds. */
+	uint32_t min_interval_us;
+	/** @brief Longest pulse-to-pulse interval in microseconds. */
+	uint32_t max_interval_us;
+	/** @brief Peak-to-peak jitter (max minus min) in microseconds. */
+	uint32_t peak_to_peak_us;
+	/** @brief Root-mean-square (standard deviation) jitter in microseconds. */
+	uint32_t rms_jitter_us;
+	/** @brief Maximum adjacent pulse-to-pulse delta in microseconds. */
+	uint32_t max_adj_diff_us;
+};
+
+/**
  * @brief MIDI clock measurement driver API vtable.
  */
 __subsystem struct midi_clock_meas_driver_api {
@@ -48,6 +72,13 @@ __subsystem struct midi_clock_meas_driver_api {
 	uint32_t (*get_frequency)(const struct device *dev);
 	/** @brief Get last measured pulse-to-pulse interval in microseconds. */
 	uint32_t (*get_interval_us)(const struct device *dev);
+	/** @brief Read accumulated pulse-interval and jitter statistics. */
+	int (*get_stats)(const struct device *dev,
+			 struct midi_clock_meas_stats *stats);
+	/** @brief Clear accumulated jitter statistics without dropping sync. */
+	void (*reset_stats)(const struct device *dev);
+	/** @brief Reset all measurement state including pulse sync and stats. */
+	void (*reset)(const struct device *dev);
 };
 
 /**
@@ -169,6 +200,59 @@ static inline uint32_t midi_clock_meas_get_interval_us(const struct device *dev)
 		(const struct midi_clock_meas_driver_api *)dev->api;
 
 	return api->get_interval_us(dev);
+}
+
+/**
+ * @brief Read accumulated pulse-interval and jitter statistics.
+ *
+ * When no pulse intervals have been recorded since the last reset, @p stats
+ * is zero-initialised (with @c sample_count equal to 0) and 0 is returned.
+ *
+ * @param dev   Pointer to the MIDI clock measurement device instance.
+ * @param stats Output structure populated with the current statistics.
+ *
+ * @return 0 on success, or -EINVAL if @p stats is NULL.
+ */
+static inline int midi_clock_meas_get_stats(const struct device *dev,
+					    struct midi_clock_meas_stats *stats)
+{
+	const struct midi_clock_meas_driver_api *api =
+		(const struct midi_clock_meas_driver_api *)dev->api;
+
+	return api->get_stats(dev, stats);
+}
+
+/**
+ * @brief Clear accumulated jitter statistics for the next measurement window.
+ *
+ * Preserves the previous pulse timestamp and BPM averaging window so
+ * continuous back-to-back jitter windows do not drop a pulse at the boundary.
+ *
+ * @param dev Pointer to the MIDI clock measurement device instance.
+ */
+static inline void midi_clock_meas_reset_stats(const struct device *dev)
+{
+	const struct midi_clock_meas_driver_api *api =
+		(const struct midi_clock_meas_driver_api *)dev->api;
+
+	api->reset_stats(dev);
+}
+
+/**
+ * @brief Reset all clock measurement state, pulse synchronisation, and stats.
+ *
+ * Intended to be called when the external transport stops or restarts (for
+ * example on MIDI Start, Continue, or Stop) so the silent gap does not skew
+ * the next interval or jitter window.
+ *
+ * @param dev Pointer to the MIDI clock measurement device instance.
+ */
+static inline void midi_clock_meas_reset(const struct device *dev)
+{
+	const struct midi_clock_meas_driver_api *api =
+		(const struct midi_clock_meas_driver_api *)dev->api;
+
+	api->reset(dev);
 }
 
 #ifdef __cplusplus
