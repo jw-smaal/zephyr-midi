@@ -48,6 +48,59 @@ by a jitter summary every 768 intervals (8 bars):
    [00:00:00.251,000] <inf> midi_clock_meas_sample: Measured incoming clock: 120.00 BPM
    [00:00:16.001,000] <inf> midi_clock_meas_sample: Clock stats (120.00 BPM, n=768): mean=20833us min=20790us max=20875us p2p=85us rms=21us adj_max=60us
 
+Measured Hardware Comparison
+****************************
+
+The table below summarises pulse-to-pulse jitter measured with this sample on a
+crystal-clocked ``frdm_mcxe31b`` receiver over 768-interval (8-bar) windows via
+DIN MIDI at 31250 baud (single-bit period = 32 us):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Clock Source
+     - RMS Jitter
+     - Peak-to-Peak
+     - Max Adjacent Delta
+   * - ``frdm_mcxe31b`` (16 MHz crystal, ``samples/clock_generator``)
+     - 6 us
+     - 35--39 us
+     - 33--38 us
+   * - ``frdm_mcxc242`` (48 MHz HIRC, ``samples/clock_generator``)
+     - 6 us
+     - 36--39 us
+     - 35--37 us
+   * - Arturia KeyStep Pro (steady state)
+     - 6 us
+     - 36 us
+     - 34--35 us
+   * - Korg opsix
+     - 113--120 us
+     - 496--596 us
+     - 425--538 us
+   * - Korg modwave
+     - 122--133 us
+     - 602--817 us
+     - 516--796 us
+   * - Korg SQ-1
+     - 330 us
+     - 1018 us
+     - 1015 us
+   * - Yamaha QY10
+     - 371--386 us
+     - 2192--2446 us
+     - 2127--2377 us
+
+Notes:
+
+- Between two crystal-clocked ``frdm_mcxe31b`` boards running at 120.00 BPM for
+  1 h 54 m (~330,000 pulses), cumulative relative drift was 34 ms (~5 ppm).
+- The ``frdm_mcxc242`` internal 48 MHz HIRC oscillator has the same low
+  pulse-to-pulse jitter as ``frdm_mcxe31b``, but exhibited a static tempo offset
+  of +0.21 BPM at 120 BPM (~0.175%, within the +/-0.5% HIRC specification).
+- The Korg SQ-1 intervals quantise to integer 1 ms ticks (26 ms / 27 ms at
+  93 BPM).
+
 Verified Boards
 ***************
 
