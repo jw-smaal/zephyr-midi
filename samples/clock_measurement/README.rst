@@ -48,6 +48,19 @@ by a jitter summary every 768 intervals (8 bars):
    [00:00:00.251,000] <inf> midi_clock_meas_sample: Measured incoming clock: 120.00 BPM
    [00:00:16.001,000] <inf> midi_clock_meas_sample: Clock stats (120.00 BPM, n=768): mean=20833us min=20790us max=20875us p2p=85us rms=21us adj_max=60us
 
+Metric Definitions
+******************
+
+- **RMS Jitter**: Root-mean-square deviation of pulse-to-pulse intervals around
+  the window mean. Reflects typical timing spread; continuous quantisation or
+  wobble raises this value, whereas isolated outliers have little effect.
+- **Peak-to-Peak**: Difference between the longest and shortest pulse interval
+  in the window (``max - min``). Captures the worst-case total spread,
+  including single-pulse spikes.
+- **Max Adjacent Delta**: Largest absolute difference between two consecutive
+  pulse intervals (``max |t[i] - t[i-1]|``). Values close to Peak-to-Peak
+  indicate abrupt tick-to-tick jitter rather than gradual tempo drift.
+
 Measured Hardware Comparison
 ****************************
 
