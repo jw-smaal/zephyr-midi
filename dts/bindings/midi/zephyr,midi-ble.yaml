@@ -1,0 +1,19 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  BLE-MIDI 1.0 (MMA/AMEI RP-052) peripheral device exposing the generic Zephyr
+  MIDI driver API (include/zephyr/drivers/midi.h).
+
+compatible: "zephyr,midi-ble"
+
+include: base.yaml
+
+properties:
+  ump-group:
+    type: int
+    default: 0
+    enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    description: |
+      Universal MIDI Packet (UMP) group number (0 to 15) assigned to packets
+      decoded from incoming BLE-MIDI 1.0 payloads.

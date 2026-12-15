@@ -1,0 +1,48 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig MIDI_BLE
+	bool "BLE-MIDI 1.0 peripheral driver"
+	default y
+	depends on DT_HAS_ZEPHYR_MIDI_BLE_ENABLED
+	depends on BT_PERIPHERAL
+	select BLE_MIDI_CODEC
+	help
+	  Enable the BLE-MIDI 1.0 (MMA/AMEI RP-052) GATT peripheral driver
+	  implementing the generic Zephyr MIDI driver API.
+
+if MIDI_BLE
+
+config MIDI_BLE_ENCRYPT
+	bool "Require link encryption for MIDI I/O characteristic"
+	default y if BT_SMP
+	depends on BT_SMP
+	help
+	  Require an encrypted Bluetooth LE link for read, write, and
+	  notification access to the BLE-MIDI Data I/O characteristic, as
+	  recommended by RP-052 and expected by macOS and iOS hosts.
+
+config MIDI_BLE_RX_CONVERT_NOTE_ON_VEL0
+	bool "Convert incoming Note On velocity 0 to Note Off"
+	default y
+	help
+	  When enabled, incoming MIDI 1.0 Note On messages with velocity 0 are
+	  emitted as UMP Note Off packets with velocity 0.
+
+config MIDI_BLE_CONN_INTERVAL_MIN
+	int "Preferred minimum connection interval (1.25 ms units)"
+	default 6
+	range 6 12
+	help
+	  Minimum BLE connection interval requested on connect (units of
+	  1.25 ms). Default 6 corresponds to 7.5 ms.
+
+config MIDI_BLE_CONN_INTERVAL_MAX
+	int "Preferred maximum connection interval (1.25 ms units)"
+	default 12
+	range 6 12
+	help
+	  Maximum BLE connection interval requested on connect (units of
+	  1.25 ms). RP-052 §4 specifies 15 ms (12 units) or less.
+
+endif # MIDI_BLE

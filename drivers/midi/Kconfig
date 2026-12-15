@@ -20,5 +20,6 @@ module-str = midi
 source "subsys/logging/Kconfig.template.log_config"
 
 rsource "Kconfig.uart"
+rsource "Kconfig.ble"
 
 endif # MIDI

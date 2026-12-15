@@ -1,0 +1,11 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	midi_ble0: midi_ble {
+		compatible = "zephyr,midi-ble";
+		ump-group = <0>;
+	};
+};

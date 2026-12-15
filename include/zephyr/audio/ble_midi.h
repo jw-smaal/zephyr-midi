@@ -27,6 +27,10 @@
 #include <zephyr/audio/midi1_ump.h>
 #include <zephyr/sys/util.h>
 
+#if defined(CONFIG_BT)
+#include <zephyr/bluetooth/uuid.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -66,6 +70,29 @@ extern "C" {
 #define BLE_MIDI_TS_LOW_MASK    GENMASK(6, 0)
 /** @brief Bit position of timestampHigh inside the 13-bit timestamp. */
 #define BLE_MIDI_TS_HIGH_SHIFT  7U
+
+#if defined(CONFIG_BT)
+/**
+ * @brief BLE-MIDI 1.0 Service 128-bit UUID value (RP-052 §3).
+ *
+ * UUID: 03B80E5A-EDE8-4B33-A751-6CE34EC4C700
+ */
+#define BLE_MIDI_SERVICE_UUID_VAL \
+	BT_UUID_128_ENCODE(0x03B80E5A, 0xEDE8, 0x4B33, 0xA751, 0x6CE34EC4C700)
+
+/**
+ * @brief BLE-MIDI 1.0 Data I/O Characteristic 128-bit UUID value (RP-052 §3).
+ *
+ * UUID: 7772E5DB-3868-4112-A1A9-F2669D106BF3
+ */
+#define BLE_MIDI_IO_CHAR_UUID_VAL \
+	BT_UUID_128_ENCODE(0x7772E5DB, 0x3868, 0x4112, 0xA1A9, 0xF2669D106BF3)
+
+/** @brief BLE-MIDI 1.0 Service UUID pointer for GATT definitions. */
+#define BT_UUID_MIDI_SERVICE BT_UUID_DECLARE_128(BLE_MIDI_SERVICE_UUID_VAL)
+/** @brief BLE-MIDI 1.0 Data I/O Characteristic UUID pointer for GATT definitions. */
+#define BT_UUID_MIDI_IO_CHAR BT_UUID_DECLARE_128(BLE_MIDI_IO_CHAR_UUID_VAL)
+#endif /* CONFIG_BT */
 
 /**
  * @brief Encode a BLE-MIDI header byte from a 13-bit millisecond timestamp.

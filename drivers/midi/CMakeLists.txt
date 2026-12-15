@@ -4,4 +4,5 @@
 if(CONFIG_MIDI)
   zephyr_library()
   zephyr_library_sources_ifdef(CONFIG_MIDI_UART midi_uart.c)
+  zephyr_library_sources_ifdef(CONFIG_MIDI_BLE midi_ble.c)
 endif()
