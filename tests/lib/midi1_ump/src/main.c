@@ -349,19 +349,18 @@ ZTEST(midi1_ump, test_tx_running_status_repeat_and_timeout)
 	zassert_equal(wire[0], 0x90U);
 	zassert_equal(wire[31], 0x90U);
 
-	/* At exact timeout boundary (300 ms), status is still omitted. */
+	/* Just before timeout (299 ms < 300 ms), running status is still used. */
 	struct midi_ump ump = UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_D4,
 						      TEST_VELOCITY_DEFAULT);
 	uint8_t out[MIDI1_UMP_TX_MAX_BYTES];
-	int n = midi1_ump_tx_encode(&tx, ump, 400U, out, sizeof(out), &is_rt);
+	int n = midi1_ump_tx_encode(&tx, ump, 399U, out, sizeof(out), &is_rt);
 
 	zassert_equal(n, 2);
 	zassert_equal(out[0], TEST_NOTE_D4);
 	zassert_equal(out[1], TEST_VELOCITY_DEFAULT);
 
-	/* After timeout (> 300 ms), status must be re-inserted. */
-	n = midi1_ump_tx_encode(&tx, ump, 401U, out, sizeof(out), &is_rt);
-
+	/* At timeout (300 ms >= 300 ms), status must be re-inserted. */
+	n = midi1_ump_tx_encode(&tx, ump, 400U, out, sizeof(out), &is_rt);
 	zassert_equal(n, 3);
 	zassert_equal(out[0], 0x90U);
 	zassert_equal(out[1], TEST_NOTE_D4);

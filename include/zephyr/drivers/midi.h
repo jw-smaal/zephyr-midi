@@ -6,6 +6,7 @@
 /**
  * @file midi.h
  * @brief Generic MIDI device driver interface.
+ * @ingroup midi_interface
  *
  * Defines a transport-independent Zephyr device API exchanging Universal MIDI
  * Packets (``struct midi_ump`` from ``<zephyr/audio/midi.h>``).
@@ -31,6 +32,8 @@ extern "C" {
 /**
  * @defgroup midi_interface MIDI Driver Interface
  * @ingroup io_interfaces
+ * @since 4.6
+ * @version 0.1.0
  * @{
  */
 
@@ -190,7 +193,8 @@ static inline int midi_send(const struct device *dev, const struct midi_ump ump)
  * @param dev     MIDI device instance.
  * @param timeout Maximum time to wait for incoming data.
  * @return 0 if a byte was processed, ``-ENOMSG`` or ``-EAGAIN`` on timeout,
- *         ``-EINVAL`` if ``dev`` is NULL, or ``-ENOSYS`` if not implemented.
+ *         ``-EINVAL`` if ``dev`` is NULL, or ``-ENOSYS`` if not implemented or
+ *         if the driver delivers received data from its own thread.
  */
 static inline int midi_process(const struct device *dev, k_timeout_t timeout)
 {

@@ -33,8 +33,14 @@
 
 LOG_MODULE_REGISTER(midi_uart, CONFIG_MIDI_LOG_LEVEL);
 
-#define MIDI_UART_MSGQ_ITEM_SIZE sizeof(uint8_t)
-#define MIDI_UART_MSGQ_ALIGN     1U
+/*
+ * Each RX queue entry holds one wire byte in bits 7:0. Bit 8 is set by the ISR
+ * on the first byte accepted after one or more bytes were dropped, so that the
+ * parser can be reset at the exact position of the gap in the stream.
+ */
+#define MIDI_UART_MSGQ_ITEM_SIZE sizeof(uint16_t)
+#define MIDI_UART_RX_GAP_FLAG    BIT(8)
+#define MIDI_UART_RX_BYTE_MASK   GENMASK(7, 0)
 #define MIDI_UART_TX_SINGLE_BYTE 1U
 
 struct midi_uart_config {
@@ -49,6 +55,7 @@ struct midi_uart_config {
 struct midi_uart_data {
 	struct k_mutex tx_lock;
 	struct k_spinlock ops_lock;
+	struct k_spinlock tx_irq_lock;
 	const struct midi_ops *ops;
 	void *user_data;
 
@@ -57,7 +64,9 @@ struct midi_uart_data {
 	atomic_t tx_reset_pending;
 
 	struct k_msgq rx_msgq;
-	uint8_t rx_msgq_buf[CONFIG_MIDI_UART_RX_QUEUE_SIZE];
+	uint16_t rx_msgq_buf[CONFIG_MIDI_UART_RX_QUEUE_SIZE];
+	/* Written and read by the UART ISR only. */
+	bool rx_gap;
 
 	struct ring_buf tx_ringbuf;
 	uint8_t tx_buf[CONFIG_MIDI_UART_TX_BUF_SIZE];
@@ -101,17 +110,30 @@ static void midi_uart_isr(const struct device *uart_dev, void *user_data)
 	uart_irq_update(uart_dev);
 
 	if (uart_irq_tx_ready(uart_dev) > 0) {
+		k_spinlock_key_t key;
+
+		key = k_spin_lock(&data->tx_irq_lock);
 		if (!try_tx_from_ringbuf(uart_dev, &data->tx_rt_ringbuf)) {
 			if (!try_tx_from_ringbuf(uart_dev, &data->tx_ringbuf)) {
 				uart_irq_tx_disable(uart_dev);
 			}
 		}
+		k_spin_unlock(&data->tx_irq_lock, key);
 	}
 
 	if (uart_irq_rx_ready(uart_dev) > 0) {
 		while (uart_fifo_read(uart_dev, &rx_byte, 1) == 1) {
-			if (k_msgq_put(&data->rx_msgq, &rx_byte, K_NO_WAIT) != 0) {
+			uint16_t item = rx_byte;
+
+			if (data->rx_gap) {
+				item |= MIDI_UART_RX_GAP_FLAG;
+			}
+
+			if (k_msgq_put(&data->rx_msgq, &item, K_NO_WAIT) != 0) {
 				atomic_inc(&data->rx_overruns);
+				data->rx_gap = true;
+			} else {
+				data->rx_gap = false;
 			}
 		}
 	}
@@ -137,29 +159,39 @@ static int midi_uart_send_realtime(const struct device *dev, const struct midi_u
 	struct midi1_ump_tx rt_tmp;
 	uint8_t rt_byte = 0U;
 	bool is_rt = false;
-	unsigned int irq_key;
+	k_spinlock_key_t key;
 	int len;
 
+	/*
+	 * A throw-away encoder state is used only to validate the packet and
+	 * produce its single wire byte; System Real-Time messages never alter
+	 * the running status or SysEx state of data->tx_ump.
+	 */
 	midi1_ump_tx_init(&rt_tmp, NULL);
 	len = midi1_ump_tx_encode(&rt_tmp, ump, 0U, &rt_byte, sizeof(rt_byte), &is_rt);
 	if (len < 0) {
 		return len;
 	}
 
-	irq_key = irq_lock();
+	/*
+	 * Flag the TX state reset before the byte becomes visible to the ISR so
+	 * that a concurrent midi_uart_send() cannot encode with stale running
+	 * status after System Reset is on the wire.
+	 */
+	if (rt_byte == UMP_SYS_RESET) {
+		atomic_set(&data->tx_reset_pending, 1);
+	}
+
+	key = k_spin_lock(&data->tx_irq_lock);
 	if (ring_buf_space_get(&data->tx_rt_ringbuf) < (uint32_t)len) {
 		atomic_inc(&data->tx_rt_overruns);
-		irq_unlock(irq_key);
+		k_spin_unlock(&data->tx_irq_lock, key);
 		return -ENOBUFS;
 	}
 
 	ring_buf_put(&data->tx_rt_ringbuf, &rt_byte, (uint32_t)len);
 	uart_irq_tx_enable(cfg->uart);
-	irq_unlock(irq_key);
-
-	if (rt_byte == UMP_SYS_RESET) {
-		atomic_set(&data->tx_reset_pending, 1);
-	}
+	k_spin_unlock(&data->tx_irq_lock, key);
 
 	return 0;
 }
@@ -171,7 +203,7 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 	struct midi1_ump_tx next_tx;
 	uint8_t wire_buf[MIDI1_UMP_TX_MAX_BYTES];
 	bool is_rt = false;
-	unsigned int irq_key;
+	k_spinlock_key_t key;
 	int len;
 
 	/*
@@ -203,17 +235,17 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 		return 0;
 	}
 
-	irq_key = irq_lock();
+	key = k_spin_lock(&data->tx_irq_lock);
 	if (ring_buf_space_get(&data->tx_ringbuf) < (uint32_t)len) {
 		atomic_inc(&data->tx_overruns);
-		irq_unlock(irq_key);
+		k_spin_unlock(&data->tx_irq_lock, key);
 		k_mutex_unlock(&data->tx_lock);
 		return -ENOBUFS;
 	}
 
 	ring_buf_put(&data->tx_ringbuf, wire_buf, (uint32_t)len);
 	uart_irq_tx_enable(cfg->uart);
-	irq_unlock(irq_key);
+	k_spin_unlock(&data->tx_irq_lock, key);
 
 	/* Commit running status and SysEx state only after atomic enqueue. */
 	data->tx_ump = next_tx;
@@ -222,20 +254,26 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 	return 0;
 }
 
-static int midi_uart_process(const struct device *dev, k_timeout_t timeout)
+static int midi_uart_rx_process(const struct device *dev, k_timeout_t timeout)
 {
 	struct midi_uart_data *data = dev->data;
 	struct midi_ump ump;
-	uint8_t byte;
+	uint16_t item;
 	int ret;
 	int parsed;
 
-	ret = k_msgq_get(&data->rx_msgq, &byte, timeout);
+	ret = k_msgq_get(&data->rx_msgq, &item, timeout);
 	if (ret != 0) {
 		return ret;
 	}
 
-	parsed = midi1_ump_rx_byte(&data->rx_ump, byte, &ump);
+	/* Discard any partially parsed message spanning a dropped byte. */
+	if ((item & MIDI_UART_RX_GAP_FLAG) != 0U) {
+		midi1_ump_rx_reset(&data->rx_ump);
+	}
+
+	parsed = midi1_ump_rx_byte(&data->rx_ump, (uint8_t)FIELD_GET(MIDI_UART_RX_BYTE_MASK, item),
+				   &ump);
 	if (parsed < 0) {
 		return parsed;
 	}
@@ -256,6 +294,16 @@ static int midi_uart_process(const struct device *dev, k_timeout_t timeout)
 	}
 
 	return 0;
+}
+
+static int midi_uart_process(const struct device *dev, k_timeout_t timeout)
+{
+	if (IS_ENABLED(CONFIG_MIDI_UART_RX_THREAD)) {
+		/* The internal RX thread is the only permitted consumer. */
+		return -ENOSYS;
+	}
+
+	return midi_uart_rx_process(dev, timeout);
 }
 
 static int midi_uart_get_stats(const struct device *dev, struct midi_stats *stats)
@@ -289,7 +337,7 @@ static void midi_uart_rx_thread_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p3);
 
 	while (true) {
-		(void)midi_uart_process(dev, K_FOREVER);
+		(void)midi_uart_rx_process(dev, K_FOREVER);
 	}
 }
 #endif
@@ -327,6 +375,7 @@ static int midi_uart_init(const struct device *dev)
 #endif
 	midi1_ump_tx_init(&data->tx_ump, &tx_cfg);
 
+	data->rx_gap = false;
 	k_msgq_init(&data->rx_msgq, (char *)data->rx_msgq_buf, MIDI_UART_MSGQ_ITEM_SIZE,
 		    CONFIG_MIDI_UART_RX_QUEUE_SIZE);
 	ring_buf_init(&data->tx_ringbuf, sizeof(data->tx_buf), data->tx_buf);

@@ -29,12 +29,20 @@
 #include <zephyr/drivers/serial/uart_emul.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 #define TEST_RX_MAX_PACKETS   16U
 #define TEST_WAIT_WORKQ_MS    20
 #define TEST_NOTE_MIDDLE_C    60U
 #define TEST_VELOCITY_DEFAULT 100U
+#define TEST_UMP_MT_MASK      GENMASK(31, 28)
+#define TEST_UMP_STATUS_MASK  GENMASK(23, 16)
+#define TEST_UMP_CMD_MASK     GENMASK(23, 20)
+#define TEST_INVALID_RT       0xF9U
+#define TEST_INVALID_CV_CMD   0x05U
+#define TEST_GAP_QUEUE_FILL   CONFIG_MIDI_UART_RX_QUEUE_SIZE
+#define TEST_GAP_RESUME_DATA  0x3EU
 
 struct rx_capture {
 	const struct device *last_dev;
@@ -267,12 +275,19 @@ ZTEST(midi_uart, test_api_error_paths_sysex_and_ops_clear)
 	const uint8_t sysex_payload[6] = {0x7EU, 0x7FU, 0x06U, 0x01U, 0x02U, 0x03U};
 	const uint8_t note_on_bytes[] = {0x90U, TEST_NOTE_MIDDLE_C, TEST_VELOCITY_DEFAULT};
 	struct midi_ump midi2_ump = {
-		.data = {(uint32_t)UMP_MT_MIDI2_CHANNEL_VOICE << 28U, 0U, 0U, 0U}};
+		.data = {(uint32_t)FIELD_PREP(TEST_UMP_MT_MASK, UMP_MT_MIDI2_CHANNEL_VOICE), 0U, 0U,
+			 0U},
+	};
 	struct midi_ump bad_rt = {
-		.data = {((uint32_t)UMP_MT_SYS_RT_COMMON << 28U) | (0xF9U << 16U), 0U, 0U, 0U}};
+		.data = {(uint32_t)(FIELD_PREP(TEST_UMP_MT_MASK, UMP_MT_SYS_RT_COMMON) |
+				    FIELD_PREP(TEST_UMP_STATUS_MASK, TEST_INVALID_RT)),
+			 0U, 0U, 0U},
+	};
 	struct midi_ump bad_cv = {
-		.data = {((uint32_t)UMP_MT_MIDI1_CHANNEL_VOICE << 28U) | (0x05U << 20U), 0U, 0U,
-			 0U}};
+		.data = {(uint32_t)(FIELD_PREP(TEST_UMP_MT_MASK, UMP_MT_MIDI1_CHANNEL_VOICE) |
+				    FIELD_PREP(TEST_UMP_CMD_MASK, TEST_INVALID_CV_CMD)),
+			 0U, 0U, 0U},
+	};
 	struct midi_ump sysex_ump;
 	uint32_t tx_len;
 
@@ -323,6 +338,72 @@ ZTEST(midi_uart, test_api_error_paths_sysex_and_ops_clear)
 	k_msleep(TEST_WAIT_WORKQ_MS);
 	drain_rx_queue(midi0);
 	zassert_equal(cap.count, 1U);
+}
+
+ZTEST(midi_uart, test_process_unavailable_with_rx_thread)
+{
+	int ret;
+
+	ret = midi_process(midi0, K_NO_WAIT);
+
+	if (IS_ENABLED(CONFIG_MIDI_UART_RX_THREAD)) {
+		zassert_equal(ret, -ENOSYS);
+	} else {
+		zassert_not_equal(ret, -ENOSYS);
+	}
+}
+
+ZTEST(midi_uart, test_rx_gap_resets_parser)
+{
+	struct rx_capture cap;
+	uint8_t burst[TEST_GAP_QUEUE_FILL + 1U];
+	const uint8_t resume_byte = TEST_GAP_RESUME_DATA;
+	struct midi_stats stats;
+
+	if (IS_ENABLED(CONFIG_MIDI_UART_RX_THREAD)) {
+		ztest_test_skip();
+		return;
+	}
+
+	memset(&cap, 0, sizeof(cap));
+	drain_rx_queue(midi0);
+	zassert_equal(midi_reset_stats(midi0), 0);
+	zassert_equal(midi_set_ops(midi0, &test_midi_ops, &cap), 0);
+
+	/*
+	 * Fill the 16 entry RX queue with Timing Clock bytes followed by the
+	 * status byte and first data byte of a Note On. The velocity byte is
+	 * the 17th byte and is dropped by the ISR.
+	 */
+	memset(burst, UMP_SYS_TIMING_CLOCK, TEST_GAP_QUEUE_FILL);
+	burst[TEST_GAP_QUEUE_FILL - 2U] = 0x90U;
+	burst[TEST_GAP_QUEUE_FILL - 1U] = TEST_NOTE_MIDDLE_C;
+	burst[TEST_GAP_QUEUE_FILL] = TEST_VELOCITY_DEFAULT;
+	zassert_equal(uart_emul_put_rx_data(euart0, burst, TEST_GAP_QUEUE_FILL + 1U),
+		      TEST_GAP_QUEUE_FILL + 1U);
+	k_msleep(TEST_WAIT_WORKQ_MS);
+
+	zassert_equal(midi_get_stats(midi0, &stats), 0);
+	zassert_equal(stats.rx_overruns, 1U);
+
+	/* Free one slot, then deliver a byte that follows the gap. */
+	zassert_equal(midi_process(midi0, K_NO_WAIT), 0);
+	zassert_equal(uart_emul_put_rx_data(euart0, &resume_byte, 1U), 1U);
+	k_msleep(TEST_WAIT_WORKQ_MS);
+	drain_rx_queue(midi0);
+
+	/*
+	 * Without gap handling the parser would pair the Note On status and
+	 * note number with the byte received after the gap and emit a corrupt
+	 * packet. Only the Timing Clock packets are expected.
+	 */
+	zassert_equal(cap.count, TEST_GAP_QUEUE_FILL - 2U);
+	for (uint32_t i = 0U; i < cap.count; i++) {
+		zassert_equal(UMP_MT(cap.packets[i]), UMP_MT_SYS_RT_COMMON);
+	}
+
+	zassert_equal(midi_set_ops(midi0, NULL, NULL), 0);
+	zassert_equal(midi_reset_stats(midi0), 0);
 }
 
 ZTEST_SUITE(midi_uart, NULL, NULL, NULL, NULL, NULL);

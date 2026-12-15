@@ -12,6 +12,9 @@
  */
 
 #include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include <zephyr/audio/midi1_ump.h>
@@ -425,7 +428,7 @@ static bool tx_needs_status_byte(const struct midi1_ump_tx *tx, uint8_t status, 
 	}
 
 	if (tx->cfg.running_status_timeout_ms > 0U &&
-	    (now_ms - tx->last_status_ms) > tx->cfg.running_status_timeout_ms) {
+	    (now_ms - tx->last_status_ms) >= tx->cfg.running_status_timeout_ms) {
 		return true;
 	}
 
@@ -459,13 +462,18 @@ static int encode_sys_rt_common(struct midi1_ump_tx *tx, const struct midi_ump u
 		*is_realtime = false;
 	}
 
-	if (status == UMP_SYS_TUNE_REQUEST) {
+	switch (status) {
+	case UMP_SYS_TUNE_REQUEST:
 		len = 1U;
-	} else if (status == UMP_SYS_MIDI_TIME_CODE || status == UMP_SYS_SONG_SELECT) {
+		break;
+	case UMP_SYS_MIDI_TIME_CODE:
+	case UMP_SYS_SONG_SELECT:
 		len = 2U;
-	} else if (status == UMP_SYS_SONG_POSITION) {
+		break;
+	case UMP_SYS_SONG_POSITION:
 		len = 3U;
-	} else {
+		break;
+	default:
 		return -EINVAL;
 	}
 
@@ -565,21 +573,27 @@ static int encode_sysex7(struct midi1_ump_tx *tx, const struct midi_ump ump, uin
 		return count;
 	}
 
-	if (sysex_status == UMP_SYSEX7_COMPLETE) {
+	switch (sysex_status) {
+	case UMP_SYSEX7_COMPLETE:
+		/* A new 0xF0 implicitly aborts any unfinished SysEx on the wire. */
 		emit_start = true;
 		emit_end = true;
-	} else if (sysex_status == UMP_SYSEX7_START) {
+		break;
+	case UMP_SYSEX7_START:
 		emit_start = true;
-	} else if (sysex_status == UMP_SYSEX7_CONTINUE) {
+		break;
+	case UMP_SYSEX7_CONTINUE:
 		if (!tx->in_sysex) {
 			return -EINVAL;
 		}
-	} else if (sysex_status == UMP_SYSEX7_END) {
+		break;
+	case UMP_SYSEX7_END:
 		if (!tx->in_sysex) {
 			return -EINVAL;
 		}
 		emit_end = true;
-	} else {
+		break;
+	default:
 		return -EINVAL;
 	}
 
@@ -633,19 +647,16 @@ int midi1_ump_tx_encode(struct midi1_ump_tx *tx, const struct midi_ump ump, uint
 
 	mt = (uint8_t)UMP_MT(ump);
 
-	if (mt == UMP_MT_SYS_RT_COMMON) {
+	switch (mt) {
+	case UMP_MT_SYS_RT_COMMON:
 		return encode_sys_rt_common(tx, ump, buf, buf_size, is_realtime);
-	}
-
-	if (mt == UMP_MT_MIDI1_CHANNEL_VOICE) {
+	case UMP_MT_MIDI1_CHANNEL_VOICE:
 		return encode_channel_voice(tx, ump, now_ms, buf, buf_size, is_realtime);
-	}
-
-	if (mt == UMP_MT_DATA_64) {
+	case UMP_MT_DATA_64:
 		return encode_sysex7(tx, ump, buf, buf_size, is_realtime);
+	default:
+		return -ENOTSUP;
 	}
-
-	return -ENOTSUP;
 }
 
 /** @endcond */

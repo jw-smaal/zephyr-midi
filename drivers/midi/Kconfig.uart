@@ -15,12 +15,14 @@ config MIDI_UART
 if MIDI_UART
 
 config MIDI_UART_RX_QUEUE_SIZE
-	int "MIDI UART RX message queue size (bytes)"
+	int "MIDI UART RX message queue size (wire bytes)"
 	default 128
 	range 16 4096
 	help
-	  Capacity in bytes of the per-instance message queue written by the
-	  UART receive ISR and drained by midi_process().
+	  Number of incoming wire bytes held in the per-instance message queue
+	  written by the UART receive ISR and drained by midi_process() or the
+	  internal RX thread. Each entry occupies two bytes of RAM, as it also
+	  records whether earlier bytes were dropped.
 
 config MIDI_UART_TX_BUF_SIZE
 	int "MIDI UART TX ring buffer size (bytes)"
@@ -39,7 +41,7 @@ config MIDI_UART_TX_RT_BUF_SIZE
 	  System Real-Time messages (0xF8 to 0xFF).
 
 config MIDI_UART_TX_RUNNING_STATUS
-	bool "Enable MIDI 1.0 TX running status"
+	bool "MIDI 1.0 TX running status"
 	default y
 	help
 	  Omit repeated channel voice status bytes on transmit within the
@@ -75,8 +77,9 @@ config MIDI_UART_RX_THREAD
 	default n
 	help
 	  When enabled, each MIDI UART instance creates a dedicated thread that
-	  blocks on K_FOREVER in midi_process(). When disabled, the application
-	  drives midi_process() from its own thread.
+	  blocks on K_FOREVER and delivers received packets to the registered
+	  callbacks. midi_process() then returns -ENOSYS. When disabled, the
+	  application drives midi_process() from its own thread.
 
 config MIDI_UART_RX_THREAD_STACK_SIZE
 	int "MIDI UART RX thread stack size (bytes)"
