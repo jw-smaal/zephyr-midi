@@ -24,15 +24,23 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
   - System Common / Transport (excluding 24 PPQN Clock and Active Sensing):
     **Red** (150 ms pulse).
 
-- **Button (``sw0``, SW2 on ``frdm_mcxw72``)**:
+- **Button (``sw0``)**:
   Pressing sends Note On (Middle C, note 60, velocity 100); releasing sends
-  Note Off.
+  Note Off (SW2 on ``frdm_mcxw72``, Button 0 on ``nrf52dk``, Button A on
+  ``bbc_microbit_v2``).
 - **Optional BLE <-> UART MIDI bridge**:
   Enabled by default whenever the board overlay defines a ``zephyr,midi-uart``
-  node (``midi0``, as in :file:`boards/frdm_mcxw72.overlay`). Forwards all
-  incoming BLE-MIDI UMP packets to ``midi0`` (DIN MIDI OUT) and forwards
-  incoming DIN MIDI IN packets from ``midi0`` to the connected BLE-MIDI
-  Central. Disable with ``-DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=n``.
+  node (``midi0``). Forwards all incoming BLE-MIDI UMP packets to ``midi0``
+  (DIN MIDI OUT) and forwards incoming DIN MIDI IN packets from ``midi0`` to
+  the connected BLE-MIDI Central. Disable with
+  ``-DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=n``.
+
+  - ``frdm_mcxw72`` (:file:`boards/frdm_mcxw72.overlay`): ``lpuart0`` on
+    Arduino D0 (PTA16, RX) and D1 (PTA17, TX).
+  - ``bbc_microbit_v2`` (:file:`boards/bbc_microbit_v2.overlay`): ``uart1``
+    on edge connector rings P0 (P0.02, TX) and P1 (P0.03, RX).
+  - ``nrf52dk/nrf52832``: uses :file:`app.overlay` (BLE-MIDI only, as
+    ``uart0`` is the sole UART and carries the console).
 - **RX timestamp playout buffer**:
   Enabled by default (``CONFIG_MIDI_BLE_RX_PLAYOUT=y``, 25 ms lookahead) so
   incoming BLE-MIDI events are scheduled according to their 13-bit RP-052
@@ -45,8 +53,8 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
 Requirements
 ************
 
-- A Zephyr board with Bluetooth LE Peripheral support (for example
-  ``frdm_mcxw72``, ``frdm_mcxw71``, or ``frdm_rw612``).
+- A Zephyr board with Bluetooth LE Peripheral support (tested builds:
+  ``frdm_mcxw72``, ``nrf52dk/nrf52832``, and ``bbc_microbit_v2``).
 - A BLE-MIDI Central such as macOS (Audio MIDI Setup -> Window -> Show MIDI
   Studio -> Bluetooth), iOS, or Linux BlueZ.
 
@@ -60,10 +68,19 @@ With ``zephyr-midi`` listed in your ``west.yml`` manifest:
    west build -b frdm_mcxw72 -p always samples/midi_ble
    west flash
 
-To enable the bidirectional BLE <-> UART MIDI bridge (using Arduino D0/D1 on
-``frdm_mcxw72``):
+For Nordic boards:
 
 .. code-block:: console
 
-   west build -b frdm_mcxw72 -p always samples/midi_ble -- -DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=y
+   west build -b nrf52dk/nrf52832 -p always samples/midi_ble
+   west flash
+
+   west build -b bbc_microbit_v2 -p always samples/midi_ble
+   west flash
+
+To disable the BLE <-> UART MIDI bridge on boards that define ``midi0``:
+
+.. code-block:: console
+
+   west build -b frdm_mcxw72 -p always samples/midi_ble -- -DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=n
    west flash
