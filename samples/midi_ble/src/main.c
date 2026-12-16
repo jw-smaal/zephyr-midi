@@ -51,6 +51,9 @@
 LOG_MODULE_REGISTER(midi_ble_sample, LOG_LEVEL_INF);
 
 #define MIDI_BLE_NODE       DT_NODELABEL(midi_ble0)
+#if defined(CONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE)
+#define MIDI_UART_NODE      DT_NODELABEL(midi0)
+#endif
 #define LED0_NODE           DT_ALIAS(led0)
 #define SW0_NODE            DT_ALIAS(sw0)
 #define RGB_RED_NODE        DT_ALIAS(red_pwm_led)
@@ -73,6 +76,10 @@ LOG_MODULE_REGISTER(midi_ble_sample, LOG_LEVEL_INF);
 #define SYSEX_HEX_BUF_LEN   24U
 
 struct ble_sample_ctx {
+	const struct device *ble_dev;
+#if defined(CONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE)
+	const struct device *uart_dev;
+#endif
 	struct midi_port port;
 	struct k_mutex rgb_lock;
 	struct k_work_delayable adv_work;
@@ -533,6 +540,18 @@ static const struct midi_msg_callbacks sample_msg_cbs = {
 static void sample_rx_packet_cb(const struct device *dev, const struct midi_ump ump,
 				void *user_data)
 {
+#if defined(CONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE)
+	struct ble_sample_ctx *ctx = (struct ble_sample_ctx *)user_data;
+
+	if (ctx->uart_dev != NULL) {
+		int err = midi_send(ctx->uart_dev, ump);
+
+		if (err != 0) {
+			LOG_WRN("BLE -> UART forward failed (%d)", err);
+		}
+	}
+#endif
+
 	ARG_UNUSED(dev);
 
 	(void)midi_msg_dispatch(&sample_msg_cbs, ump, user_data);
@@ -541,6 +560,31 @@ static void sample_rx_packet_cb(const struct device *dev, const struct midi_ump 
 static const struct midi_ops sample_midi_ops = {
 	.rx_packet_cb = sample_rx_packet_cb,
 };
+
+#if defined(CONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE)
+static void uart_rx_packet_cb(const struct device *dev, const struct midi_ump ump, void *user_data)
+{
+	struct ble_sample_ctx *ctx = (struct ble_sample_ctx *)user_data;
+	int err;
+
+	ARG_UNUSED(dev);
+
+	if (ctx->ble_dev == NULL) {
+		return;
+	}
+
+	err = midi_send(ctx->ble_dev, ump);
+	if (err == 0) {
+		ble_led_signal_traffic(ctx);
+	} else if (err != -ENOTCONN) {
+		LOG_WRN("UART -> BLE forward failed (%d)", err);
+	}
+}
+
+static const struct midi_ops uart_midi_ops = {
+	.rx_packet_cb = uart_rx_packet_cb,
+};
+#endif
 
 static void sample_io_init(struct ble_sample_ctx *ctx)
 {
@@ -589,12 +633,29 @@ int main(void)
 
 	k_mutex_init(&sample_ctx.rgb_lock);
 	atomic_set(&sample_ctx.connected, 0);
+	sample_ctx.ble_dev = midi_dev;
 
 	err = midi_port_init(&sample_ctx.port, midi_dev, SAMPLE_MIDI_CHANNEL);
 	if (err != 0) {
 		LOG_ERR("midi_port_init failed (%d)", err);
 		return err;
 	}
+
+#if defined(CONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE)
+	sample_ctx.uart_dev = DEVICE_DT_GET(MIDI_UART_NODE);
+	if (!device_is_ready(sample_ctx.uart_dev)) {
+		LOG_ERR("MIDI UART device not ready");
+		return -ENODEV;
+	}
+
+	err = midi_set_ops(sample_ctx.uart_dev, &uart_midi_ops, &sample_ctx);
+	if (err != 0) {
+		LOG_ERR("MIDI UART midi_set_ops failed (%d)", err);
+		return err;
+	}
+
+	LOG_INF("BLE <-> UART MIDI bridge enabled on %s", sample_ctx.uart_dev->name);
+#endif
 
 	err = midi_set_ops(midi_dev, &sample_midi_ops, &sample_ctx);
 	if (err != 0) {

@@ -63,7 +63,6 @@ struct midi_ble_data {
 	struct ble_midi_tx tx;
 
 	struct bt_conn *conn;
-	bool ntf_enabled;
 
 	atomic_t rx_overruns;
 	atomic_t tx_overruns;
@@ -128,17 +127,7 @@ static ssize_t midi_ble_gatt_write(struct bt_conn *conn, const struct bt_gatt_at
 
 static void midi_ble_ccc_changed(const struct device *dev, uint16_t value)
 {
-	struct midi_ble_data *data = dev->data;
-	k_spinlock_key_t key;
-	bool enabled;
-
-	enabled = (value == BT_GATT_CCC_NOTIFY);
-
-	key = k_spin_lock(&data->conn_lock);
-	data->ntf_enabled = enabled;
-	k_spin_unlock(&data->conn_lock, key);
-
-	if (enabled) {
+	if (value == BT_GATT_CCC_NOTIFY) {
 		LOG_INF("%s notifications enabled", dev->name);
 	} else {
 		LOG_INF("%s notifications disabled", dev->name);
@@ -148,6 +137,8 @@ static void midi_ble_ccc_changed(const struct device *dev, uint16_t value)
 static void midi_ble_connected(const struct device *dev, struct bt_conn *conn, uint8_t err)
 {
 	struct midi_ble_data *data = dev->data;
+	struct bt_conn_info info;
+	struct bt_conn *old_conn = NULL;
 	const struct bt_le_conn_param param = BT_LE_CONN_PARAM_INIT(
 		CONFIG_MIDI_BLE_CONN_INTERVAL_MIN, CONFIG_MIDI_BLE_CONN_INTERVAL_MAX, 0U,
 		MIDI_BLE_SUPERVISION_TIMEOUT_10MS);
@@ -159,13 +150,18 @@ static void midi_ble_connected(const struct device *dev, struct bt_conn *conn, u
 		return;
 	}
 
-	key = k_spin_lock(&data->conn_lock);
-	if (data->conn != NULL) {
-		bt_conn_unref(data->conn);
+	if (bt_conn_get_info(conn, &info) != 0 || info.role != BT_CONN_ROLE_PERIPHERAL) {
+		return;
 	}
+
+	key = k_spin_lock(&data->conn_lock);
+	old_conn = data->conn;
 	data->conn = bt_conn_ref(conn);
-	data->ntf_enabled = false;
 	k_spin_unlock(&data->conn_lock, key);
+
+	if (old_conn != NULL) {
+		bt_conn_unref(old_conn);
+	}
 
 	k_mutex_lock(&data->rx_lock, K_FOREVER);
 	ble_midi_rx_reset(&data->rx);
@@ -194,13 +190,14 @@ static void midi_ble_disconnected(const struct device *dev, struct bt_conn *conn
 	if (data->conn == conn) {
 		old_conn = data->conn;
 		data->conn = NULL;
-		data->ntf_enabled = false;
 	}
 	k_spin_unlock(&data->conn_lock, key);
 
-	if (old_conn != NULL) {
-		bt_conn_unref(old_conn);
+	if (old_conn == NULL) {
+		return;
 	}
+
+	bt_conn_unref(old_conn);
 
 	k_mutex_lock(&data->rx_lock, K_FOREVER);
 	ble_midi_rx_reset(&data->rx);
@@ -228,9 +225,10 @@ static int midi_ble_send(const struct device *dev, const struct midi_ump ump)
 {
 	const struct midi_ble_config *cfg = dev->config;
 	struct midi_ble_data *data = dev->data;
+	const struct bt_gatt_attr *io_attr = &cfg->svc->attrs[MIDI_BLE_GATT_CHAR_ATTR_IDX];
+	struct ble_midi_tx next_tx;
 	uint8_t pkt[BLE_MIDI_TX_MAX_PACKET_LEN];
 	struct bt_conn *conn = NULL;
-	bool ntf_enabled;
 	bool is_rt;
 	k_spinlock_key_t key;
 	uint16_t ts_ms;
@@ -241,36 +239,47 @@ static int midi_ble_send(const struct device *dev, const struct midi_ump ump)
 		 UMP_MIDI_STATUS(ump) >= MIDI1_REALTIME_MIN);
 
 	key = k_spin_lock(&data->conn_lock);
-	ntf_enabled = data->ntf_enabled;
 	if (data->conn != NULL) {
 		conn = bt_conn_ref(data->conn);
 	}
 	k_spin_unlock(&data->conn_lock, key);
 
-	if (conn == NULL || !ntf_enabled) {
-		if (conn != NULL) {
-			bt_conn_unref(conn);
-		}
+	if (conn == NULL) {
 		return -ENOTCONN;
 	}
 
-	k_mutex_lock(&data->tx_lock, K_FOREVER);
-	ts_ms = (uint16_t)(k_uptime_get_32() & BLE_MIDI_TIMESTAMP_MASK);
-	pkt_len = ble_midi_tx_encode(&data->tx, ump, ts_ms, pkt, sizeof(pkt));
-	k_mutex_unlock(&data->tx_lock);
+	if (!bt_gatt_is_subscribed(conn, io_attr, BT_GATT_CCC_NOTIFY)) {
+		bt_conn_unref(conn);
+		return -ENOTCONN;
+	}
 
+	/*
+	 * Hold tx_lock across encode and notify so concurrent senders preserve
+	 * packet order and monotonic timestamps, and commit TX state only when
+	 * the notification is accepted.
+	 */
+	k_mutex_lock(&data->tx_lock, K_FOREVER);
+	next_tx = data->tx;
+	ts_ms = (uint16_t)(k_uptime_get_32() & BLE_MIDI_TIMESTAMP_MASK);
+	pkt_len = ble_midi_tx_encode(&next_tx, ump, ts_ms, pkt, sizeof(pkt));
 	if (pkt_len < 0) {
+		k_mutex_unlock(&data->tx_lock);
 		bt_conn_unref(conn);
 		return pkt_len;
 	}
 
 	if (pkt_len == 0) {
+		data->tx = next_tx;
+		k_mutex_unlock(&data->tx_lock);
 		bt_conn_unref(conn);
 		return 0;
 	}
 
-	ret = bt_gatt_notify(conn, &cfg->svc->attrs[MIDI_BLE_GATT_CHAR_ATTR_IDX], pkt,
-			     (uint16_t)pkt_len);
+	ret = bt_gatt_notify(conn, io_attr, pkt, (uint16_t)pkt_len);
+	if (ret == 0) {
+		data->tx = next_tx;
+	}
+	k_mutex_unlock(&data->tx_lock);
 	bt_conn_unref(conn);
 
 	if (ret == -ENOMEM || ret == -ENOBUFS) {
@@ -328,7 +337,6 @@ static int midi_ble_init(const struct device *dev)
 	data->ops = NULL;
 	data->user_data = NULL;
 	data->conn = NULL;
-	data->ntf_enabled = false;
 
 	atomic_set(&data->rx_overruns, 0);
 	atomic_set(&data->tx_overruns, 0);
@@ -383,8 +391,8 @@ static DEVICE_API(midi, midi_ble_driver_api) = {
 	BT_GATT_SERVICE_DEFINE(midi_ble_svc_##inst,                                                \
 		BT_GATT_PRIMARY_SERVICE(BT_UUID_MIDI_SERVICE),                                     \
 		BT_GATT_CHARACTERISTIC(BT_UUID_MIDI_IO_CHAR,                                       \
-			BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE_WITHOUT_RESP |                      \
-			BT_GATT_CHRC_NOTIFY,                                                       \
+			BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE |                                   \
+			BT_GATT_CHRC_WRITE_WITHOUT_RESP | BT_GATT_CHRC_NOTIFY,                     \
 			MIDI_BLE_GATT_PERMS,                                                       \
 			midi_ble_gatt_read, midi_ble_gatt_write,                                   \
 			(void *)DEVICE_DT_INST_GET(inst)),                                         \

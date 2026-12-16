@@ -27,6 +27,12 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
 - **Button (``sw0``, SW2 on ``frdm_mcxw72``)**:
   Pressing sends Note On (Middle C, note 60, velocity 100); releasing sends
   Note Off.
+- **Optional BLE <-> UART MIDI bridge**:
+  Enabled by default whenever the board overlay defines a ``zephyr,midi-uart``
+  node (``midi0``, as in :file:`boards/frdm_mcxw72.overlay`). Forwards all
+  incoming BLE-MIDI UMP packets to ``midi0`` (DIN MIDI OUT) and forwards
+  incoming DIN MIDI IN packets from ``midi0`` to the connected BLE-MIDI
+  Central. Disable with ``-DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=n``.
 
 Requirements
 ************
@@ -44,4 +50,12 @@ With ``zephyr-midi`` listed in your ``west.yml`` manifest:
 .. code-block:: console
 
    west build -b frdm_mcxw72 -p always samples/midi_ble
+   west flash
+
+To enable the bidirectional BLE <-> UART MIDI bridge (using Arduino D0/D1 on
+``frdm_mcxw72``):
+
+.. code-block:: console
+
+   west build -b frdm_mcxw72 -p always samples/midi_ble -- -DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=y
    west flash

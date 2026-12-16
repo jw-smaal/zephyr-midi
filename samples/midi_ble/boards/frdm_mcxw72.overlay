@@ -1,0 +1,25 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	midi_ble0: midi_ble {
+		compatible = "zephyr,midi-ble";
+		ump-group = <0>;
+	};
+};
+
+/*
+ * LPUART0 is routed to Arduino D0 (PTA16, RX) and D1 (PTA17, TX) on
+ * FRDM-MCXW72, while LPUART1 remains the USB debug console.
+ */
+&lpuart0 {
+	status = "okay";
+	current-speed = <31250>;
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+	};
+};

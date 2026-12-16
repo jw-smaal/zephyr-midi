@@ -1,0 +1,15 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+config MIDI_BLE_SAMPLE_UART_BRIDGE
+	bool "Bridge BLE-MIDI bidirectionally with MIDI UART"
+	default y
+	depends on DT_HAS_ZEPHYR_MIDI_UART_ENABLED
+	select MIDI_UART
+	select MIDI_UART_RX_THREAD
+	help
+	  Forward all incoming BLE-MIDI UMP packets to the MIDI UART device
+	  (nodelabel midi0) and forward incoming MIDI UART UMP packets to the
+	  connected BLE-MIDI Central.
+
+source "Kconfig.zephyr"
