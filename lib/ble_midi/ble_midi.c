@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include <zephyr/audio/ble_midi.h>
+#include <zephyr/sys/util.h>
 
 #define BLE_MIDI_MIN_PACKET_LEN  2U
 #define MIDI1_STATUS_BIT         BIT(7)
@@ -123,8 +124,8 @@ int ble_midi_rx_packet(struct ble_midi_rx *rx, const uint8_t *data, size_t len)
 					packet_running_status = 0U;
 					rx->in_sysex = false;
 					emit_if_ready(rx, byte, rx->last_ts_ms, &emitted);
-				} else if (byte >= MIDI1_SYS_COMMON_MIN &&
-					   byte <= MIDI1_SYS_COMMON_MAX) {
+				} else if (IN_RANGE(byte, MIDI1_SYS_COMMON_MIN,
+						    MIDI1_SYS_COMMON_MAX)) {
 					/*
 					 * RP-052 §7 rule 3: System Common does
 					 * not cancel intra-packet Running Status,
@@ -132,8 +133,8 @@ int ble_midi_rx_packet(struct ble_midi_rx *rx, const uint8_t *data, size_t len)
 					 */
 					rx->in_sysex = false;
 					emit_if_ready(rx, byte, rx->last_ts_ms, &emitted);
-				} else if (byte >= MIDI1_CHAN_VOICE_MIN &&
-					   byte <= MIDI1_CHAN_VOICE_MAX) {
+				} else if (IN_RANGE(byte, MIDI1_CHAN_VOICE_MIN,
+						    MIDI1_CHAN_VOICE_MAX)) {
 					rx->in_sysex = false;
 					packet_running_status = byte;
 					emit_if_ready(rx, byte, rx->last_ts_ms, &emitted);

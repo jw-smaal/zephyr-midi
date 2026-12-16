@@ -44,6 +44,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
 
 LOG_MODULE_REGISTER(midi_ble, CONFIG_MIDI_LOG_LEVEL);
 
@@ -112,9 +113,9 @@ struct midi_ble_rx_item {
 /*
  * Fixed-lookahead RX playout buffer keyed to RP-052 13-bit timestamps.
  *
- * - A circular FIFO ring buffer suffices (O(1) push/pop) because due_ticks is
- *   clamped to be monotonically non-decreasing, which also guarantees strict
- *   FIFO delivery for simultaneous chord notes and multi-chunk SysEx7.
+ * - A FIFO k_msgq suffices because due_ticks is clamped to be monotonically
+ *   non-decreasing, which also guarantees strict FIFO delivery for
+ *   simultaneous chord notes and multi-chunk SysEx7.
  * - Scheduled delivery uses k_work_delayable on the system workqueue rather
  *   than a k_timer ISR so ops->rx_packet_cb() always executes in thread
  *   context (safe for UART bridging, mutexes, and logging).
@@ -124,10 +125,8 @@ struct midi_ble_rx_item {
 struct midi_ble_rx_playout {
 	struct k_mutex lock;
 	struct k_work_delayable work;
-	struct midi_ble_rx_item ring[CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE];
-	uint16_t head;
-	uint16_t tail;
-	uint16_t count;
+	struct k_msgq queue;
+	struct midi_ble_rx_item queue_buf[CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE];
 	bool synced;
 	uint16_t last_ts13;
 	int64_t sender_ms;
@@ -193,9 +192,7 @@ static size_t midi_ble_effective_payload(struct bt_conn *conn)
 		payload = BLE_MIDI_MIN_PAYLOAD_LEN;
 	}
 
-	if (payload > CONFIG_MIDI_BLE_TX_MAX_PAYLOAD) {
-		payload = CONFIG_MIDI_BLE_TX_MAX_PAYLOAD;
-	}
+	payload = MIN(payload, (size_t)CONFIG_MIDI_BLE_TX_MAX_PAYLOAD);
 
 	return payload;
 }
@@ -348,9 +345,7 @@ static void midi_ble_rx_playout_reset(struct midi_ble_data *data)
 
 	k_mutex_lock(&po->lock, K_FOREVER);
 	(void)k_work_cancel_delayable(&po->work);
-	po->head = 0U;
-	po->tail = 0U;
-	po->count = 0U;
+	k_msgq_purge(&po->queue);
 	po->synced = false;
 	po->last_ts13 = 0U;
 	po->sender_ms = 0;
@@ -418,10 +413,8 @@ static int64_t midi_ble_rx_compute_due_ticks(struct midi_ble_rx_playout *po, uin
 		}
 
 		po->last_ts13 = ts13;
-		po->sender_ms += (int64_t)delta_ms;
-		if (po->sender_ms < (int64_t)MIDI_BLE_TS_PERIOD_MS) {
-			po->sender_ms = (int64_t)MIDI_BLE_TS_PERIOD_MS;
-		}
+		po->sender_ms = MAX(po->sender_ms + (int64_t)delta_ms,
+				    (int64_t)MIDI_BLE_TS_PERIOD_MS);
 
 		/*
 		 * Advance the predicted offset by the estimated local-vs-sender
@@ -458,10 +451,8 @@ static int64_t midi_ble_rx_compute_due_ticks(struct midi_ble_rx_playout *po, uin
 
 			po->offset_ticks = obs_offset_ticks;
 			po->offset_q8 = po->offset_ticks * MIDI_BLE_RX_DRIFT_SCALE;
-			po->drift_q8_per_ms -= rate_step;
-			if (po->drift_q8_per_ms < -drift_rate_max_q8) {
-				po->drift_q8_per_ms = -drift_rate_max_q8;
-			}
+			po->drift_q8_per_ms = CLAMP(po->drift_q8_per_ms - rate_step,
+						    -drift_rate_max_q8, drift_rate_max_q8);
 			po->window_start_ticks = now_ticks;
 			po->window_min_offset_ticks = obs_offset_ticks;
 			po->pending_drift_ticks = 0;
@@ -480,22 +471,19 @@ static int64_t midi_ble_rx_compute_due_ticks(struct midi_ble_rx_playout *po, uin
 			if ((now_ticks - po->window_start_ticks) >= window_ticks) {
 				if (po->window_samples >= MIDI_BLE_RX_OFFSET_MIN_SAMPLES &&
 				    po->window_min_offset_ticks > po->offset_ticks) {
-					int64_t excess =
-						po->window_min_offset_ticks - po->offset_ticks;
+					int64_t excess = MIN(po->window_min_offset_ticks -
+								     po->offset_ticks,
+							     drift_max_ticks);
 					int64_t rate_step;
 
-					if (excess > drift_max_ticks) {
-						excess = drift_max_ticks;
-					}
 					po->pending_drift_ticks = excess;
 
 					rate_step = (excess * MIDI_BLE_RX_DRIFT_SCALE) /
 						    (MIDI_BLE_RX_DRIFT_UP_DIV *
 						     MIDI_BLE_RX_OFFSET_WINDOW_MS);
-					po->drift_q8_per_ms += rate_step;
-					if (po->drift_q8_per_ms > drift_rate_max_q8) {
-						po->drift_q8_per_ms = drift_rate_max_q8;
-					}
+					po->drift_q8_per_ms = CLAMP(po->drift_q8_per_ms + rate_step,
+								    -drift_rate_max_q8,
+								    drift_rate_max_q8);
 				}
 				po->window_start_ticks = now_ticks;
 				po->window_min_offset_ticks = obs_offset_ticks;
@@ -522,8 +510,8 @@ static int64_t midi_ble_rx_compute_due_ticks(struct midi_ble_rx_playout *po, uin
 	 * Preserve strict FIFO ordering for chords and multi-chunk SysEx7 even
 	 * when offset_ticks steps down during a burst.
 	 */
-	if (po->count > 0U && due_ticks < po->last_due_ticks) {
-		due_ticks = po->last_due_ticks;
+	if (k_msgq_num_used_get(&po->queue) > 0U) {
+		due_ticks = MAX(due_ticks, po->last_due_ticks);
 	}
 
 	po->last_due_ticks = due_ticks;
@@ -543,22 +531,17 @@ static void midi_ble_rx_work_handler(struct k_work *work)
 		bool ready = false;
 
 		k_mutex_lock(&po->lock, K_FOREVER);
-		if (po->count == 0U) {
+		if (k_msgq_peek(&po->queue, &item) != 0) {
 			k_mutex_unlock(&po->lock);
 			break;
 		}
 
 		now_ticks = k_uptime_ticks();
-		if (po->ring[po->head].due_ticks <= now_ticks) {
-			item = po->ring[po->head];
-			po->head++;
-			if (po->head >= CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE) {
-				po->head = 0U;
-			}
-			po->count--;
+		if (item.due_ticks <= now_ticks) {
+			(void)k_msgq_get(&po->queue, &item, K_NO_WAIT);
 			ready = true;
 		} else {
-			int64_t remaining = po->ring[po->head].due_ticks - now_ticks;
+			int64_t remaining = item.due_ticks - now_ticks;
 
 			k_work_reschedule(&po->work, K_TICKS((k_ticks_t)remaining));
 		}
@@ -580,13 +563,14 @@ static void midi_ble_rx_ump_cb(struct midi_ump ump, uint16_t timestamp_ms, void 
 #if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
 	struct midi_ble_data *data = dev->data;
 	struct midi_ble_rx_playout *po = &data->rx_playout;
+	struct midi_ble_rx_item item;
 	int64_t now_ticks;
 	int64_t due_ticks;
 	bool was_empty;
 
 	k_mutex_lock(&po->lock, K_FOREVER);
 
-	if (po->count >= CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE) {
+	if (k_msgq_num_free_get(&po->queue) == 0U) {
 		k_mutex_unlock(&po->lock);
 		atomic_inc(&data->rx_overruns);
 		return;
@@ -595,17 +579,13 @@ static void midi_ble_rx_ump_cb(struct midi_ump ump, uint16_t timestamp_ms, void 
 	now_ticks = k_uptime_ticks();
 	due_ticks = midi_ble_rx_compute_due_ticks(po, timestamp_ms, now_ticks);
 
-	was_empty = (po->count == 0U);
-	po->ring[po->tail].ump = ump;
-	po->ring[po->tail].due_ticks = due_ticks;
-	po->tail++;
-	if (po->tail >= CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE) {
-		po->tail = 0U;
-	}
-	po->count++;
+	was_empty = (k_msgq_num_used_get(&po->queue) == 0U);
+	item.ump = ump;
+	item.due_ticks = due_ticks;
+	(void)k_msgq_put(&po->queue, &item, K_NO_WAIT);
 
 	/*
-	 * Only reschedule when inserting into an empty ring buffer: because
+	 * Only reschedule when inserting into an empty queue: because
 	 * due_ticks is monotonically non-decreasing, a newly appended item can
 	 * never be due earlier than the existing head already armed on po->work.
 	 */
@@ -853,6 +833,8 @@ static int midi_ble_init(const struct device *dev)
 #if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
 	k_mutex_init(&data->rx_playout.lock);
 	k_work_init_delayable(&data->rx_playout.work, midi_ble_rx_work_handler);
+	k_msgq_init(&data->rx_playout.queue, (char *)data->rx_playout.queue_buf,
+		    sizeof(struct midi_ble_rx_item), CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE);
 	midi_ble_rx_playout_reset(data);
 #endif
 
