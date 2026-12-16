@@ -7,15 +7,26 @@ Overview
 Exposes a BLE-MIDI 1.0 (MMA/AMEI RP-052) peripheral over Bluetooth LE using
 the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
 
-- Advertises the standard BLE-MIDI Service UUID
+- **Advertising**: Advertises the standard BLE-MIDI Service UUID
   (``03B80E5A-EDE8-4B33-A751-6CE34EC4C700``) and restarts advertising
   automatically after a Central disconnects.
-- Pressing user button ``sw0`` (SW2 on ``frdm_mcxw72``) sends Note On (Middle
-  C, note 60, velocity 100) and illuminates ``led0``; releasing it sends Note
-  Off and turns ``led0`` off.
-- Incoming MIDI Note On (velocity > 0) illuminates ``led0``; Note Off turns
-  ``led0`` off. All incoming Channel Voice, System Common, and SysEx7 packets
-  are logged.
+- **Blue LED (``led0``) — BLE link & traffic**:
+  Slow blink (500 ms) while advertising and ready to connect; steady on when
+  connected; brief blink-off (50 ms) on BLE-MIDI TX or RX traffic.
+- **RGB PWM LED (``red-pwm-led``, ``green-pwm-led``, ``blue-pwm-led``) —
+  incoming MIDI type**:
+
+  - Note On (velocity > 0): **Green** (brightness scaled by velocity);
+    Note Off turns the LED off.
+  - Control Change, Pitch Bend, Aftertouch: **Blue** (120 ms pulse).
+  - Program Change: **Cyan** (150 ms pulse).
+  - SysEx7 (MT=3): **Magenta** (150 ms pulse).
+  - System Common / Transport (excluding 24 PPQN Clock and Active Sensing):
+    **Red** (150 ms pulse).
+
+- **Button (``sw0``, SW2 on ``frdm_mcxw72``)**:
+  Pressing sends Note On (Middle C, note 60, velocity 100); releasing sends
+  Note Off.
 
 Requirements
 ************
