@@ -39,8 +39,9 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
     Arduino D0 (PTA16, RX) and D1 (PTA17, TX).
   - ``bbc_microbit_v2`` (:file:`boards/bbc_microbit_v2.overlay`): ``uart1``
     on edge connector rings P0 (P0.02, TX) and P1 (P0.03, RX).
-  - ``nrf52dk/nrf52832``: uses :file:`app.overlay` (BLE-MIDI only, as
-    ``uart0`` is the sole UART and carries the console).
+  - ``nrf52dk/nrf52832`` (:file:`boards/nrf52dk_nrf52832.overlay`): ``uart0``
+    on Arduino D0 (P0.11, RX) and D1 (P0.12, TX); console and logs are routed
+    to SEGGER RTT (view with ``west rtt -r jlink``).
 - **RX timestamp playout buffer**:
   Enabled by default (``CONFIG_MIDI_BLE_RX_PLAYOUT=y``, 25 ms lookahead) so
   incoming BLE-MIDI events are scheduled according to their 13-bit RP-052
