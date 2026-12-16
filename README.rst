@@ -236,3 +236,25 @@ To run a single test suite (for example, the UART driver tests):
 .. code-block:: console
 
    west twister -T tests/drivers/midi_uart -p qemu_cortex_m3
+
+Future Work
+-----------
+
+* **Shared RX playout for packetised MIDI transports (including optional
+  Network MIDI 2.0 JR)**: ``drivers/midi/midi_ble.c`` implements a
+  fixed-lookahead RX playout buffer with minimum-offset and first-order
+  clock-skew tracking for RP-052 13-bit (1 kHz) timestamps. Jitter Reduction
+  (``UMP_MT_UTILITY`` JR Clock / JR Timestamp) is optional in the Network
+  MIDI 2.0 (UDP) specification and is not yet implemented in Zephyr's in-tree
+  ``subsys/net/lib/midi2`` library. Extracting the playout engine into a
+  transport-neutral helper parameterised by timestamp width and tick frequency
+  would allow BLE-MIDI (13-bit at 1 kHz), optional Network MIDI 2.0 JR
+  (16-bit at 31.25 kHz), and other packetised transports to share timestamped
+  RX de-jittering.
+* **MIDI Clock PLL**: Pair ``midi_clock_meas`` with ``midi_clock_gen``
+  (``midi_clock_gen_update_ticks()``) and a phase-locked loop to regenerate
+  hardware-timed 24 PPQN clock output below the 1 ms BLE-MIDI timestamp
+  quantisation floor.
+* **Remaining hardware verification**: End-to-end UART-to-BLE MIDI clock
+  transmit measurement, and ``uart1`` DIN MIDI OUT/IN verification on
+  ``bbc_microbit_v2``.
