@@ -1,28 +1,36 @@
 zephyr-midi
 ===========
 
-Zephyr module for building MIDI 1.0 serial (DIN / UART) instruments,
-controllers, monitors, and clock devices using Zephyr's Universal MIDI Packet
-(``struct midi_ump``) types.
+Zephyr module for building MIDI 1.0 serial (DIN / UART) and Bluetooth LE
+(BLE-MIDI) instruments, controllers, monitors, bridges, and clock devices
+using Zephyr's Universal MIDI Packet (``struct midi_ump``) types.
 
 Module Components
 -----------------
 
 * **DIN / UART MIDI driver** (``drivers/midi``): Send and receive MIDI 1.0
   messages over a 31250 baud UART using ``<zephyr/drivers/midi.h>``.
+* **BLE-MIDI 1.0 peripheral driver** (``drivers/midi``): Send and receive
+  MIDI 1.0 messages over Bluetooth LE (MMA/AMEI RP-052) using the same
+  ``<zephyr/drivers/midi.h>`` API, with ISR-safe transmit queues, packet
+  packing up to the link MTU, and an optional RX timestamp playout buffer
+  (``CONFIG_MIDI_BLE_RX_PLAYOUT``) with clock-skew tracking.
+* **BLE-MIDI 1.0 packet codec** (``lib/ble_midi``): Encode and decode BLE-MIDI
+  packets (13-bit timestamps, running status, and multi-packet SysEx) to and
+  from ``struct midi_ump`` using ``<zephyr/audio/ble_midi.h>``.
 * **MIDI 1.0 byte-stream translation** (``lib/midi2``): Translate between
   serial MIDI 1.0 byte streams (running status, interleaved System Real-Time,
   System Common, and SysEx) and ``struct midi_ump`` packets using
   ``<zephyr/audio/midi1_ump.h>``.
 * **UMP message dispatch** (``lib/midi_msg``): Route incoming ``struct midi_ump``
-  packets (from UART, USB MIDI, or network MIDI) to per-message application
-  callbacks using ``<zephyr/audio/midi_msg.h>``.
+  packets (from UART, BLE-MIDI, USB MIDI, or network MIDI) to per-message
+  application callbacks using ``<zephyr/audio/midi_msg.h>``.
 * **Port-oriented MIDI 1.0 helpers** (``<zephyr/audio/midi_port.h>``): Inline
   wrappers for sending Channel Voice and System Real-Time messages on a bound
   ``struct midi_port`` using MIDI channels 1 to 16.
 * **MIDI clock generators and tempo trackers** (``drivers/midi_clock``):
-  Generate 24 PPQN master clocks or measure external MIDI clock tempo using
-  hardware counters via ``<zephyr/drivers/midi_clock/*.h>``.
+  Generate 24 PPQN master clocks or measure external MIDI clock tempo and
+  timing jitter using hardware counters via ``<zephyr/drivers/midi_clock/*.h>``.
 * **Harmony and note utilities** (``lib/harmonic``): Chord and scale
   recognition, note name formatting, and MIDI-to-frequency lookup tables via
   ``<zephyr/midi1/harmonic.h>``, ``<zephyr/midi1/note.h>``, and
@@ -168,8 +176,12 @@ Driver and clock samples (hardware-verified on ``frdm_mcxc242``,
 * ``samples/midi_uart_dump``: Print incoming MIDI messages to the console.
 * ``samples/midi_uart_loopback``: Self-checking hardware loopback test between
   MIDI OUT and MIDI IN.
+* ``samples/midi_ble``: BLE-MIDI 1.0 peripheral with LED status, button
+  trigger, and an optional two-way BLE-to-UART MIDI bridge (hardware-verified
+  on ``frdm_mcxw72``).
 * ``samples/clock_generator``: Output a 120.00 BPM MIDI clock on ``midi0``.
-* ``samples/clock_measurement``: Measure external MIDI clock BPM on ``midi0``.
+* ``samples/clock_measurement``: Measure external MIDI clock BPM and jitter on
+  ``midi0``.
 
 Application samples:
 

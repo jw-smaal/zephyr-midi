@@ -103,6 +103,14 @@ DIN MIDI at 31250 baud (single-bit period = 32 us):
      - 371--386 us
      - 2192--2446 us
      - 2127--2377 us
+   * - iOS BLE-MIDI -> ``frdm_mcxw72`` (RX playout on, 25 ms, clean window)
+     - 426--435 us
+     - 1238--1582 us
+     - 1200--1456 us
+   * - iOS BLE-MIDI -> ``frdm_mcxw72`` (raw BLE arrival, playout off)
+     - 1914--2179 us
+     - 30007--54424 us
+     - 15021--52078 us
 
 Notes:
 
@@ -119,6 +127,12 @@ Notes:
   of +0.21 BPM at 120 BPM (~0.175%, within the +/-0.5% HIRC specification).
 - The Korg SQ-1 intervals quantise to integer 1 ms ticks (26 ms / 27 ms at
   93 BPM).
+- The BLE-MIDI rows were measured at 110 BPM with an iOS Central bridged to
+  DIN MIDI OUT via ``samples/midi_ble`` on ``frdm_mcxw72``. With
+  ``CONFIG_MIDI_BLE_RX_PLAYOUT=y`` (25 ms lookahead), clean 8-bar windows sit
+  near the 1 ms quantisation floor of RP-052 timestamps (~430 us RMS); isolated
+  RF retransmissions exceeding 25 ms cause a single-pulse excursion (up to
+  ~25 ms peak-to-peak) and recover on the next pulse.
 
 Verified Boards
 ***************

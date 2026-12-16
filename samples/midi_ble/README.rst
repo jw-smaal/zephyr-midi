@@ -33,6 +33,14 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
   incoming BLE-MIDI UMP packets to ``midi0`` (DIN MIDI OUT) and forwards
   incoming DIN MIDI IN packets from ``midi0`` to the connected BLE-MIDI
   Central. Disable with ``-DCONFIG_MIDI_BLE_SAMPLE_UART_BRIDGE=n``.
+- **RX timestamp playout buffer**:
+  Enabled by default (``CONFIG_MIDI_BLE_RX_PLAYOUT=y``, 25 ms lookahead) so
+  incoming BLE-MIDI events are scheduled according to their 13-bit RP-052
+  millisecond timestamps rather than raw BLE connection-interval bursts.
+  Adjust lookahead with ``CONFIG_MIDI_BLE_RX_PLAYOUT_LOOKAHEAD_MS`` or disable
+  with ``-DCONFIG_MIDI_BLE_RX_PLAYOUT=n``. BLE-to-UART clock receive and
+  playout has been hardware-verified on ``frdm_mcxw72``; UART-to-BLE clock
+  transmit has not yet been measured.
 
 Requirements
 ************

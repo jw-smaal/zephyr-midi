@@ -29,6 +29,35 @@ config MIDI_BLE_RX_CONVERT_NOTE_ON_VEL0
 	  When enabled, incoming MIDI 1.0 Note On messages with velocity 0 are
 	  emitted as UMP Note Off packets with velocity 0.
 
+config MIDI_BLE_RX_PLAYOUT
+	bool "De-jitter incoming BLE-MIDI messages using 13-bit timestamps"
+	default y
+	help
+	  Schedule incoming UMP delivery using the sender's 13-bit RP-052
+	  millisecond timestamps and a fixed lookahead buffer to remove BLE
+	  connection-interval bunching and RF retry jitter. Disable to deliver
+	  decoded messages immediately from the Bluetooth RX thread.
+
+config MIDI_BLE_RX_PLAYOUT_LOOKAHEAD_MS
+	int "RX timestamp playout lookahead (ms)"
+	default 25
+	range 5 100
+	depends on MIDI_BLE_RX_PLAYOUT
+	help
+	  Fixed lookahead delay applied when scheduling incoming BLE-MIDI
+	  messages. Values of 20 to 25 ms absorb normal 15 ms connection
+	  intervals; 35 to 45 ms also absorb single RF retransmissions.
+
+config MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE
+	int "RX timestamp playout queue size (packets)"
+	default 64
+	range 8 256
+	depends on MIDI_BLE_RX_PLAYOUT
+	help
+	  Capacity in UMP packets of the per-instance RX timestamp playout
+	  buffer. Incoming messages that arrive when the buffer is full are
+	  dropped and counted in rx_overruns.
+
 config MIDI_BLE_CONN_INTERVAL_MIN
 	int "Preferred minimum connection interval (1.25 ms units)"
 	default 6
