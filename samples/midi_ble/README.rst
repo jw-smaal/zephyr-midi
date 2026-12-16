@@ -48,8 +48,8 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
   millisecond timestamps rather than raw BLE connection-interval bursts.
   Adjust lookahead with ``CONFIG_MIDI_BLE_RX_PLAYOUT_LOOKAHEAD_MS`` or disable
   with ``-DCONFIG_MIDI_BLE_RX_PLAYOUT=n``. BLE-to-UART clock receive and
-  playout has been hardware-verified on ``frdm_mcxw72``; UART-to-BLE clock
-  transmit has not yet been measured.
+  playout has been hardware-verified on ``frdm_mcxw72`` and
+  ``nrf52dk/nrf52832``; UART-to-BLE clock transmit has not yet been measured.
 
 Requirements
 ************
