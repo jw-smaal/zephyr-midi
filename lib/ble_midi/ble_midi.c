@@ -323,3 +323,192 @@ int ble_midi_tx_encode(struct ble_midi_tx *tx, const struct midi_ump ump, uint16
 	tx->ump_tx = next_tx;
 	return (int)pos;
 }
+
+void ble_midi_tx_pkt_begin(struct ble_midi_tx_pkt *pkt, uint8_t *buf, size_t capacity)
+{
+	if (pkt == NULL) {
+		return;
+	}
+
+	memset(pkt, 0, sizeof(*pkt));
+	pkt->buf = buf;
+	pkt->capacity = capacity;
+}
+
+static bool ts_fits_in_pkt(const struct ble_midi_tx_pkt *pkt, uint16_t timestamp_ms,
+			   uint8_t *next_high, uint8_t *next_low, bool *next_wrapped)
+{
+	uint8_t new_high =
+		(uint8_t)((timestamp_ms >> BLE_MIDI_TS_HIGH_SHIFT) & BLE_MIDI_TS_HIGH_MASK);
+	uint8_t new_low = (uint8_t)(timestamp_ms & BLE_MIDI_TS_LOW_MASK);
+
+	if (!pkt->has_ts_low) {
+		if (new_high != pkt->ts_high) {
+			return false;
+		}
+		*next_high = new_high;
+		*next_low = new_low;
+		*next_wrapped = pkt->wrapped;
+		return true;
+	}
+
+	if (new_high == pkt->ts_high && new_low >= pkt->ts_low) {
+		*next_high = new_high;
+		*next_low = new_low;
+		*next_wrapped = pkt->wrapped;
+		return true;
+	}
+
+	/* RP-052 §9: At most one timestampLow wrap is permitted per BLE packet. */
+	if (!pkt->wrapped &&
+	    new_high == (uint8_t)((pkt->ts_high + 1U) & BLE_MIDI_TS_HIGH_MASK) &&
+	    new_low < pkt->ts_low) {
+		*next_high = new_high;
+		*next_low = new_low;
+		*next_wrapped = true;
+		return true;
+	}
+
+	return false;
+}
+
+int ble_midi_tx_pkt_append(struct ble_midi_tx *tx, struct ble_midi_tx_pkt *pkt,
+			   const struct midi_ump ump, uint16_t timestamp_ms)
+{
+	struct midi1_ump_tx next_tx;
+	uint8_t wire[MIDI1_UMP_TX_MAX_BYTES];
+	bool is_rt = false;
+	uint8_t next_high;
+	uint8_t next_low;
+	bool next_wrapped;
+	uint8_t mt;
+	size_t needed;
+	int wire_len;
+
+	if (tx == NULL || pkt == NULL || pkt->buf == NULL) {
+		return -EINVAL;
+	}
+
+	if (pkt->len == 0U) {
+		int encoded;
+
+		encoded = ble_midi_tx_encode(tx, ump, timestamp_ms, pkt->buf, pkt->capacity);
+		if (encoded <= 0) {
+			return encoded;
+		}
+
+		pkt->len = (size_t)encoded;
+		pkt->ts_high = (uint8_t)((timestamp_ms >> BLE_MIDI_TS_HIGH_SHIFT) &
+					 BLE_MIDI_TS_HIGH_MASK);
+		pkt->ts_low = (uint8_t)(timestamp_ms & BLE_MIDI_TS_LOW_MASK);
+		pkt->wrapped = false;
+		if (UMP_MT(ump) == UMP_MT_DATA_64 &&
+		    UMP_SYSEX7_STATUS(ump) == UMP_SYSEX7_CONTINUE) {
+			pkt->has_ts_low = false;
+		} else {
+			pkt->has_ts_low = true;
+		}
+
+		return encoded;
+	}
+
+	next_tx = tx->ump_tx;
+	wire_len = midi1_ump_tx_encode(&next_tx, ump, 0U, wire, sizeof(wire), &is_rt);
+	if (wire_len < 0) {
+		return wire_len;
+	}
+
+	if (wire_len == 0) {
+		tx->ump_tx = next_tx;
+		return 0;
+	}
+
+	mt = (uint8_t)UMP_MT(ump);
+
+	if (tx->ump_tx.in_sysex) {
+		if (is_rt) {
+			if (!ts_fits_in_pkt(pkt, timestamp_ms, &next_high, &next_low,
+					    &next_wrapped)) {
+				return -EAGAIN;
+			}
+			needed = 2U;
+			if (pkt->len + needed > pkt->capacity) {
+				return -ENOBUFS;
+			}
+			pkt->buf[pkt->len++] = ble_midi_timestamp_byte(timestamp_ms);
+			pkt->buf[pkt->len++] = wire[0];
+			pkt->ts_high = next_high;
+			pkt->ts_low = next_low;
+			pkt->has_ts_low = true;
+			pkt->wrapped = next_wrapped;
+			tx->ump_tx = next_tx;
+			return (int)needed;
+		}
+
+		if (mt != UMP_MT_DATA_64) {
+			return -EAGAIN;
+		}
+
+		switch ((uint8_t)UMP_SYSEX7_STATUS(ump)) {
+		case UMP_SYSEX7_CONTINUE:
+			needed = (size_t)wire_len;
+			if (pkt->len + needed > pkt->capacity) {
+				return -ENOBUFS;
+			}
+			memcpy(&pkt->buf[pkt->len], wire, needed);
+			pkt->len += needed;
+			tx->ump_tx = next_tx;
+			return (int)needed;
+
+		case UMP_SYSEX7_END:
+			if (!ts_fits_in_pkt(pkt, timestamp_ms, &next_high, &next_low,
+					    &next_wrapped)) {
+				return -EAGAIN;
+			}
+			needed = (size_t)wire_len + 1U;
+			if (pkt->len + needed > pkt->capacity) {
+				return -ENOBUFS;
+			}
+			if (wire_len > 1) {
+				memcpy(&pkt->buf[pkt->len], wire, (size_t)wire_len - 1U);
+				pkt->len += (size_t)wire_len - 1U;
+			}
+			pkt->buf[pkt->len++] = ble_midi_timestamp_byte(timestamp_ms);
+			pkt->buf[pkt->len++] = wire[wire_len - 1];
+			pkt->ts_high = next_high;
+			pkt->ts_low = next_low;
+			pkt->has_ts_low = true;
+			pkt->wrapped = next_wrapped;
+			tx->ump_tx = next_tx;
+			return (int)needed;
+
+		default:
+			return -EAGAIN;
+		}
+	}
+
+	/* Start new SysEx messages on a fresh BLE packet boundary. */
+	if (mt == UMP_MT_DATA_64) {
+		return -EAGAIN;
+	}
+
+	if (!ts_fits_in_pkt(pkt, timestamp_ms, &next_high, &next_low, &next_wrapped)) {
+		return -EAGAIN;
+	}
+
+	needed = (size_t)wire_len + 1U;
+	if (pkt->len + needed > pkt->capacity) {
+		return -ENOBUFS;
+	}
+
+	pkt->buf[pkt->len++] = ble_midi_timestamp_byte(timestamp_ms);
+	memcpy(&pkt->buf[pkt->len], wire, (size_t)wire_len);
+	pkt->len += (size_t)wire_len;
+	pkt->ts_high = next_high;
+	pkt->ts_low = next_low;
+	pkt->has_ts_low = true;
+	pkt->wrapped = next_wrapped;
+	tx->ump_tx = next_tx;
+
+	return (int)needed;
+}

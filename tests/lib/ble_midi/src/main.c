@@ -296,4 +296,98 @@ ZTEST(ble_midi, test_malformed_and_edge_cases)
 		      -ENOBUFS);
 }
 
+ZTEST(ble_midi, test_tx_coalescing_and_wrap_limit)
+{
+	struct ble_midi_tx tx;
+	struct ble_midi_rx rx;
+	struct ble_midi_tx_pkt pkt;
+	struct rx_capture cap;
+	uint8_t buf[64];
+
+	const struct midi_ump n1 =
+		UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_C4, TEST_VEL_DEFAULT);
+	const struct midi_ump n2 =
+		UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_E4, TEST_VEL_DEFAULT);
+	const struct midi_ump n3 =
+		UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_G4, TEST_VEL_DEFAULT);
+
+	memset(&cap, 0, sizeof(cap));
+	zassert_equal(ble_midi_tx_init(&tx), 0);
+	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+
+	ble_midi_tx_pkt_begin(&pkt, buf, sizeof(buf));
+	/* 1st message @ 0x017E -> 5 bytes. */
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, n1, TEST_TS_WRAP_BEFORE), 5);
+	/* 2nd message @ 0x0182 (1st wrap allowed) -> 4 bytes (no duplicate header). */
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, n2, TEST_TS_WRAP_AFTER), 4);
+	/* 3rd message @ 0x0202 (2nd wrap -> must return -EAGAIN without modifying pkt). */
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, n3, 0x0202U), -EAGAIN);
+	zassert_equal(pkt.len, 9U);
+
+	/* Round-trip the coalesced 2-message packet through RX. */
+	zassert_equal(ble_midi_rx_packet(&rx, pkt.buf, pkt.len), 2);
+	zassert_equal(cap.count, 2U);
+	zassert_equal(cap.packets[0].data[0], n1.data[0]);
+	zassert_equal(cap.timestamps[0], TEST_TS_WRAP_BEFORE);
+	zassert_equal(cap.packets[1].data[0], n2.data[0]);
+	zassert_equal(cap.timestamps[1], TEST_TS_WRAP_AFTER);
+
+	/* Now flush into a new packet and append n3. */
+	ble_midi_tx_pkt_begin(&pkt, buf, sizeof(buf));
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, n3, 0x0202U), 5);
+	zassert_equal(ble_midi_rx_packet(&rx, pkt.buf, pkt.len), 1);
+	zassert_equal(cap.packets[2].data[0], n3.data[0]);
+	zassert_equal(cap.timestamps[2], 0x0202U);
+}
+
+ZTEST(ble_midi, test_tx_coalesce_sysex_and_mtu_split)
+{
+	struct ble_midi_tx tx;
+	struct ble_midi_rx rx;
+	struct ble_midi_tx_pkt pkt;
+	struct rx_capture cap;
+	uint8_t buf[64];
+
+	const uint8_t d1[] = {0x7EU, 0x01U, 0x02U, 0x03U, 0x04U, 0x05U};
+	const uint8_t d2[] = {0x06U, 0x07U, 0x08U, 0x09U, 0x0AU, 0x0BU};
+	const uint8_t d3[] = {0x0CU, 0x0DU, 0x0EU};
+	const struct midi_ump s1 = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_START, sizeof(d1), d1);
+	const struct midi_ump s2 = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_CONTINUE, sizeof(d2), d2);
+	const struct midi_ump s3 = midi1_ump_sysex7_pack(0U, UMP_SYSEX7_END, sizeof(d3), d3);
+
+	memset(&cap, 0, sizeof(cap));
+	zassert_equal(ble_midi_tx_init(&tx), 0);
+	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+
+	/* Large MTU (64B): all 3 SysEx7 chunks coalesce into ONE BLE-MIDI packet! */
+	ble_midi_tx_pkt_begin(&pkt, buf, sizeof(buf));
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s1, 100U), 9);
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s2, 100U), 6);
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s3, 101U), 5);
+	/* Total: hdr(1)+ts(1)+F0(1)+15 data+ts(1)+F7(1) = 20 bytes. */
+	zassert_equal(pkt.len, 20U);
+
+	zassert_equal(ble_midi_rx_packet(&rx, pkt.buf, pkt.len), 3);
+	zassert_equal(cap.count, 3U);
+	zassert_equal(cap.packets[0].data[0], s1.data[0]);
+	zassert_equal(cap.packets[0].data[1], s1.data[1]);
+	zassert_equal(cap.packets[1].data[0], s2.data[0]);
+	zassert_equal(cap.packets[1].data[1], s2.data[1]);
+	zassert_equal(cap.packets[2].data[0], s3.data[0]);
+	zassert_equal(cap.packets[2].data[1], s3.data[1]);
+
+	/* Tight MTU (16B): s1(9B)+s2(6B)=15B fits, s3(5B) returns -ENOBUFS -> splits cleanly. */
+	memset(&cap, 0, sizeof(cap));
+	ble_midi_tx_pkt_begin(&pkt, buf, 16U);
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s1, 200U), 9);
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s2, 200U), 6);
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s3, 201U), -ENOBUFS);
+	zassert_equal(ble_midi_rx_packet(&rx, pkt.buf, pkt.len), 1);
+
+	ble_midi_tx_pkt_begin(&pkt, buf, 16U);
+	zassert_equal(ble_midi_tx_pkt_append(&tx, &pkt, s3, 201U), 6);
+	zassert_equal(ble_midi_rx_packet(&rx, pkt.buf, pkt.len), 2);
+	zassert_equal(cap.count, 3U);
+}
+
 ZTEST_SUITE(ble_midi, NULL, NULL, NULL, NULL, NULL);

@@ -45,4 +45,28 @@ config MIDI_BLE_CONN_INTERVAL_MAX
 	  Maximum BLE connection interval requested on connect (units of
 	  1.25 ms). RP-052 §4 specifies 15 ms (12 units) or less.
 
+config MIDI_BLE_TX_QUEUE_SIZE
+	int "BLE-MIDI TX UMP queue size (packets)"
+	default 32
+	range 8 256
+	help
+	  Capacity in UMP packets of the per-instance regular transmit queue
+	  written by midi_send() (ISR-safe) and drained by the TX work item.
+
+config MIDI_BLE_TX_RT_QUEUE_SIZE
+	int "BLE-MIDI TX System Real-Time queue size (packets)"
+	default 8
+	range 4 64
+	help
+	  Capacity in UMP packets of the priority transmit queue for System
+	  Real-Time messages (0xF8 to 0xFF), drained ahead of regular traffic.
+
+config MIDI_BLE_TX_MAX_PAYLOAD
+	int "Maximum coalesced BLE-MIDI TX payload (bytes)"
+	default 64
+	range 20 244
+	help
+	  Upper bound on the per-instance TX coalescing buffer in bytes. The
+	  effective limit per notification is min(ATT_MTU - 3, this value).
+
 endif # MIDI_BLE

@@ -149,6 +149,24 @@ struct ble_midi_tx {
 };
 
 /**
+ * @brief Builder state for coalescing multiple UMPs into one BLE-MIDI packet.
+ */
+struct ble_midi_tx_pkt {
+	/** @brief Destination payload buffer. */
+	uint8_t *buf;
+	/** @brief Maximum usable payload size (typically ``ATT_MTU - 3``). */
+	size_t capacity;
+	/** @brief Current number of encoded bytes in ``buf``. */
+	size_t len;
+	/** @cond INTERNAL_HIDDEN */
+	uint8_t ts_high;
+	uint8_t ts_low;
+	bool has_ts_low;
+	bool wrapped;
+	/** @endcond */
+};
+
+/**
  * @brief Initialise a BLE-MIDI 1.0 packet receiver instance.
  *
  * @param rx                   Receiver instance to initialise.
@@ -226,6 +244,41 @@ void ble_midi_tx_reset(struct ble_midi_tx *tx);
  */
 int ble_midi_tx_encode(struct ble_midi_tx *tx, const struct midi_ump ump, uint16_t timestamp_ms,
 		       uint8_t *out, size_t out_size);
+
+/**
+ * @brief Initialise a BLE-MIDI TX packet builder for MTU-aware coalescing.
+ *
+ * @param pkt      Packet builder state to initialise.
+ * @param buf      Destination buffer for the coalesced BLE-MIDI payload.
+ * @param capacity Maximum payload length in bytes (e.g. ``ATT_MTU - 3``).
+ */
+void ble_midi_tx_pkt_begin(struct ble_midi_tx_pkt *pkt, uint8_t *buf, size_t capacity);
+
+/**
+ * @brief Append one UMP into an in-progress BLE-MIDI TX packet.
+ *
+ * When ``pkt->len == 0``, encodes a full BLE-MIDI packet header and message.
+ * When ``pkt->len > 0``, coalesces subsequent Channel Voice, System Common,
+ * System Real-Time, or in-progress SysEx7 chunks into the same BLE-MIDI
+ * packet whilst enforcing the RP-052 §9 rule of at most one ``timestampLow``
+ * wrap per packet.
+ *
+ * Neither ``tx`` nor ``pkt`` is modified when returning ``-EAGAIN`` or
+ * ``-ENOBUFS``; the caller should transmit ``pkt->buf`` (length ``pkt->len``),
+ * call ble_midi_tx_pkt_begin(), and retry appending the same UMP.
+ *
+ * @param tx           Transmitter instance.
+ * @param pkt          Packet builder initialised by ble_midi_tx_pkt_begin().
+ * @param ump          Universal MIDI Packet to append.
+ * @param timestamp_ms Sender monotonic timestamp in milliseconds (13-bit).
+ * @return Number of bytes appended (>= 0) on success, or negative errno:
+ *         ``-EAGAIN`` if the packet must be flushed before encoding ``ump``
+ *         (e.g. timestamp wrap limit or switching into a new SysEx),
+ *         ``-ENOBUFS`` if ``pkt`` lacks remaining capacity,
+ *         ``-EINVAL`` or ``-ENOTSUP`` for invalid or unsupported UMPs.
+ */
+int ble_midi_tx_pkt_append(struct ble_midi_tx *tx, struct ble_midi_tx_pkt *pkt,
+			   const struct midi_ump ump, uint16_t timestamp_ms);
 
 /** @} */
 
