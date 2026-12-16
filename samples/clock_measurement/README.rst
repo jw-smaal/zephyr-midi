@@ -111,6 +111,10 @@ DIN MIDI at 31250 baud (single-bit period = 32 us):
      - 443--446 us
      - 1363--2099 us
      - 1151--1345 us
+   * - iOS BLE-MIDI -> ``nrf5340dk/nrf5340/cpuapp`` (RX playout on, 25 ms, clean window)
+     - 443--447 us
+     - 1150--1155 us
+     - 1121--1144 us
    * - iOS BLE-MIDI -> ``frdm_mcxw72`` (raw BLE arrival, playout off)
      - 1914--2179 us
      - 30007--54424 us

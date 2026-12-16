@@ -1,0 +1,41 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	midi_ble0: midi_ble {
+		compatible = "zephyr,midi-ble";
+		ump-group = <0>;
+	};
+};
+
+&pinctrl {
+	uart2_midi_default: uart2_midi_default {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 1, 5)>;
+		};
+
+		group2 {
+			psels = <NRF_PSEL(UART_RX, 1, 4)>;
+			bias-pull-up;
+		};
+	};
+};
+
+/*
+ * UARTE2 routed to P1.04 (RX, header D2) and P1.05 (TX, header D3) for
+ * 31250 baud DIN MIDI; UART0 remains the USB-UART debug console and
+ * cpunet retains its forwarded UART pins.
+ */
+&uart2 {
+	status = "okay";
+	current-speed = <31250>;
+	pinctrl-0 = <&uart2_midi_default>;
+	pinctrl-names = "default";
+
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+	};
+};

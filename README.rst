@@ -178,7 +178,7 @@ Driver and clock samples (hardware-verified on ``frdm_mcxc242``,
   MIDI OUT and MIDI IN.
 * ``samples/midi_ble``: BLE-MIDI 1.0 peripheral with LED status, button
   trigger, and an optional two-way BLE-to-UART MIDI bridge (hardware-verified
-  on ``frdm_mcxw72`` and ``nrf52dk/nrf52832``).
+  on ``frdm_mcxw72``, ``nrf52dk/nrf52832``, and ``nrf5340dk/nrf5340/cpuapp``).
 * ``samples/clock_generator``: Output a 120.00 BPM MIDI clock on ``midi0``.
 * ``samples/clock_measurement``: Measure external MIDI clock BPM and jitter on
   ``midi0``.

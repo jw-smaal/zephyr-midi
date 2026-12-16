@@ -26,8 +26,8 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
 
 - **Button (``sw0``)**:
   Pressing sends Note On (Middle C, note 60, velocity 100); releasing sends
-  Note Off (SW2 on ``frdm_mcxw72``, Button 0 on ``nrf52dk``, Button A on
-  ``bbc_microbit_v2``).
+  Note Off (SW2 on ``frdm_mcxw72``, Button 1 on ``nrf52dk`` and
+  ``nrf5340dk``, Button A on ``bbc_microbit_v2``).
 - **Optional BLE <-> UART MIDI bridge**:
   Enabled by default whenever the board overlay defines a ``zephyr,midi-uart``
   node (``midi0``). Forwards all incoming BLE-MIDI UMP packets to ``midi0``
@@ -38,24 +38,31 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
   - ``frdm_mcxw72`` (:file:`boards/frdm_mcxw72.overlay`): ``lpuart0`` on
     Arduino D0 (PTA16, RX) and D1 (PTA17, TX).
   - ``bbc_microbit_v2`` (:file:`boards/bbc_microbit_v2.overlay`): ``uart1``
-    on edge connector rings P0 (P0.02, TX) and P1 (P0.03, RX).
+    on edge connector rings P0 (P0.02, TX) and P1 (P0.03, RX) (BLE-MIDI
+    verified; ``uart1`` DIN MIDI OUT/IN pending hardware verification).
   - ``nrf52dk/nrf52832`` (:file:`boards/nrf52dk_nrf52832.overlay`): ``uart0``
     on Arduino D0 (P0.11, RX) and D1 (P0.12, TX); console and logs are routed
     to SEGGER RTT (view with ``west rtt -r jlink``).
+  - ``nrf5340dk/nrf5340/cpuapp``
+    (:file:`boards/nrf5340dk_nrf5340_cpuapp.overlay`): ``uart2`` on P1.04
+    (header D2, RX) and P1.05 (header D3, TX); ``uart0`` remains the USB-UART
+    console and ``cpunet`` runs ``zephyr/samples/bluetooth/hci_ipc``.
 - **RX timestamp playout buffer**:
   Enabled by default (``CONFIG_MIDI_BLE_RX_PLAYOUT=y``, 25 ms lookahead) so
   incoming BLE-MIDI events are scheduled according to their 13-bit RP-052
   millisecond timestamps rather than raw BLE connection-interval bursts.
   Adjust lookahead with ``CONFIG_MIDI_BLE_RX_PLAYOUT_LOOKAHEAD_MS`` or disable
   with ``-DCONFIG_MIDI_BLE_RX_PLAYOUT=n``. BLE-to-UART clock receive and
-  playout has been hardware-verified on ``frdm_mcxw72`` and
-  ``nrf52dk/nrf52832``; UART-to-BLE clock transmit has not yet been measured.
+  playout has been hardware-verified on ``frdm_mcxw72``, ``nrf52dk/nrf52832``,
+  and ``nrf5340dk/nrf5340/cpuapp``; UART-to-BLE clock transmit has not yet
+  been measured.
 
 Requirements
 ************
 
 - A Zephyr board with Bluetooth LE Peripheral support (tested builds:
-  ``frdm_mcxw72``, ``nrf52dk/nrf52832``, and ``bbc_microbit_v2``).
+  ``frdm_mcxw72``, ``nrf52dk/nrf52832``, ``nrf5340dk/nrf5340/cpuapp``, and
+  ``bbc_microbit_v2``).
 - A BLE-MIDI Central such as macOS (Audio MIDI Setup -> Window -> Show MIDI
   Studio -> Bluetooth), iOS, or Linux BlueZ.
 
@@ -78,6 +85,17 @@ For Nordic boards:
 
    west build -b bbc_microbit_v2 -p always samples/midi_ble
    west flash
+
+For ``nrf5340dk`` (flash ``hci_ipc`` to the network core once, then build and
+flash ``samples/midi_ble`` on the application core):
+
+.. code-block:: console
+
+   west build -b nrf5340dk/nrf5340/cpunet -p always zephyr/samples/bluetooth/hci_ipc
+   west flash -r jlink
+
+   west build -b nrf5340dk/nrf5340/cpuapp -p always samples/midi_ble
+   west flash -r jlink
 
 To disable the BLE <-> UART MIDI bridge on boards that define ``midi0``:
 
