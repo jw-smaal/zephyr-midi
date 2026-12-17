@@ -161,7 +161,11 @@ void note_on_handler(uint8_t group, uint8_t channel, uint8_t note, uint8_t veloc
 	ARG_UNUSED(channel);
 	ARG_UNUSED(user_data);
 
-	arp_note_on(&arp, note, velocity);
+	if (velocity == 0U) {
+		arp_note_off(&arp, note);
+	} else {
+		arp_note_on(&arp, note, velocity);
+	}
 }
 
 /**

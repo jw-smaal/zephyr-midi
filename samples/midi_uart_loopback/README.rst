@@ -11,7 +11,7 @@ the board transmits and verifies:
 1. Short (4-byte), exact 6-byte, and multi-packet (13-byte) SysEx7 framing.
 2. TX running status (count-based and timeout-based refresh), 14-bit Pitch
    Bend and Song Position Pointer encoding, System Common running status
-   cancellation, and Note On velocity-0 to Note Off conversion.
+   cancellation, and Note On velocity-0 preservation.
 3. System Real-Time Timing Clock (``0xF8``) preemption interleaved mid-SysEx
    and mid-Note-On on the serial wire.
 4. Zero RX, TX, and real-time TX buffer overruns.

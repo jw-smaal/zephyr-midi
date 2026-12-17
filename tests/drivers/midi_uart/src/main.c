@@ -328,7 +328,7 @@ ZTEST(midi_uart, test_api_error_paths_sysex_and_ops_clear)
 	zassert_equal(cap.count, 1U);
 	zassert_equal(UMP_MT(cap.packets[0]), UMP_MT_DATA_64);
 	zassert_equal(UMP_SYSEX7_STATUS(cap.packets[0]), UMP_SYSEX7_COMPLETE);
-	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[0], unpacked, sizeof(unpacked)), 6);
+	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[0], unpacked), 6);
 	zassert_mem_equal(unpacked, sysex_payload, sizeof(sysex_payload));
 
 	/* Clearing ops suppresses further callback delivery. */

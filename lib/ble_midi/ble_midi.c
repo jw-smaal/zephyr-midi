@@ -29,19 +29,21 @@
 
 static void emit_if_ready(struct ble_midi_rx *rx, uint8_t byte, uint16_t ts_ms, int *emitted)
 {
-	struct midi_ump ump;
+	struct midi_ump ump[MIDI1_UMP_RX_MAX_PACKETS];
 	int parsed;
 
-	parsed = midi1_ump_rx_byte(&rx->ump_rx, byte, &ump);
-	if (parsed == 1) {
-		if (rx->cb != NULL) {
-			rx->cb(ump, ts_ms, rx->user_data);
+	parsed = midi1_ump_rx_byte(&rx->ump_rx, byte, ump);
+	if (parsed > 0) {
+		for (int i = 0; i < parsed; i++) {
+			if (rx->cb != NULL) {
+				rx->cb(ump[i], ts_ms, rx->user_data);
+			}
+			(*emitted)++;
 		}
-		(*emitted)++;
 	}
 }
 
-int ble_midi_rx_init(struct ble_midi_rx *rx, uint8_t group, bool convert_note_on_vel0,
+int ble_midi_rx_init(struct ble_midi_rx *rx, const struct midi1_ump_rx_config *cfg,
 		     ble_midi_rx_cb_t cb, void *user_data)
 {
 	int ret;
@@ -51,7 +53,7 @@ int ble_midi_rx_init(struct ble_midi_rx *rx, uint8_t group, bool convert_note_on
 	}
 
 	memset(rx, 0, sizeof(*rx));
-	ret = midi1_ump_rx_init(&rx->ump_rx, group, convert_note_on_vel0);
+	ret = midi1_ump_rx_init(&rx->ump_rx, cfg);
 	if (ret != 0) {
 		return ret;
 	}

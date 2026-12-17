@@ -96,12 +96,27 @@ extern "C" {
 #define MIDI1_UMP_TX_MAX_BYTES 8U
 
 /**
+ * @brief Maximum number of UMP packets produced from a single RX wire byte.
+ *
+ * Terminating an active SysEx message with a 1-byte Tune Request (0xF6)
+ * produces both the closing SysEx7 packet and the Tune Request packet.
+ */
+#define MIDI1_UMP_RX_MAX_PACKETS 2U
+
+/**
+ * @brief Configuration for the MIDI 1.0 UMP receive parser.
+ */
+struct midi1_ump_rx_config {
+	/** @brief UMP group number (0 to 15) for received MIDI 1.0 messages. */
+	uint8_t ump_group;
+};
+
+/**
  * @brief Stateful MIDI 1.0 byte-stream receiver (wire bytes to UMP).
  */
 struct midi1_ump_rx {
 	/** @cond INTERNAL_HIDDEN */
-	uint8_t group;
-	bool convert_note_on_vel0;
+	const struct midi1_ump_rx_config *cfg;
 	uint8_t running_status;
 	uint8_t data_bytes[2];
 	uint8_t data_len;
@@ -136,7 +151,7 @@ struct midi1_ump_tx_config {
  */
 struct midi1_ump_tx {
 	/** @cond INTERNAL_HIDDEN */
-	struct midi1_ump_tx_config cfg;
+	const struct midi1_ump_tx_config *cfg;
 	uint8_t running_status;
 	uint8_t running_status_count;
 	uint32_t last_status_ms;
@@ -217,25 +232,26 @@ struct midi_ump midi1_ump_sysex7_pack(uint8_t group, uint8_t status, uint8_t cou
 /**
  * @brief Unpack payload bytes from a 64-bit SysEx7 Data UMP (MT=3).
  *
- * @param ump      Universal MIDI Packet with ``UMP_MT(ump) == UMP_MT_DATA_64``.
- * @param buf      Destination buffer for payload bytes (may be NULL when the
- *                 packet carries 0 bytes).
- * @param buf_size Capacity of ``buf`` in bytes.
- * @return Number of unpacked bytes (0 to 6), or negative errno on error:
- *         ``-EINVAL`` if ``ump`` is not a valid SysEx7 packet or ``buf`` is NULL,
- *         ``-ENOBUFS`` if ``buf_size`` is smaller than the packet byte count.
+ * @param ump Universal MIDI Packet with ``UMP_MT(ump) == UMP_MT_DATA_64``.
+ * @param buf Destination buffer of at least ``UMP_SYSEX7_MAX_BYTES`` bytes
+ *            (may be NULL when the packet carries 0 bytes).
+ * @return Number of unpacked bytes (0 to 6), or ``-EINVAL`` if ``ump`` is not
+ *         a valid SysEx7 packet or ``buf`` is NULL for a non-empty packet.
  */
-int midi1_ump_sysex7_unpack(const struct midi_ump ump, uint8_t *buf, size_t buf_size);
+int midi1_ump_sysex7_unpack(const struct midi_ump ump, uint8_t buf[UMP_SYSEX7_MAX_BYTES]);
 
 /**
  * @brief Initialise a MIDI 1.0 RX-to-UMP parser instance.
  *
- * @param rx                   Parser instance to initialise.
- * @param group                UMP group number (0 to 15).
- * @param convert_note_on_vel0 If true, Note On with velocity 0 emits Note Off.
- * @return 0 on success, or ``-EINVAL`` if ``rx`` is NULL.
+ * When ``cfg`` is non-NULL, the referenced configuration structure must remain
+ * valid for the lifetime of ``rx``.
+ *
+ * @param rx  Parser instance to initialise.
+ * @param cfg Optional receiver configuration; NULL defaults to UMP group 0.
+ * @return 0 on success, or ``-EINVAL`` if ``rx`` is NULL or ``cfg->ump_group``
+ *         exceeds 15.
  */
-int midi1_ump_rx_init(struct midi1_ump_rx *rx, uint8_t group, bool convert_note_on_vel0);
+int midi1_ump_rx_init(struct midi1_ump_rx *rx, const struct midi1_ump_rx_config *cfg);
 
 /**
  * @brief Reset parser runtime state whilst preserving configuration.
@@ -248,20 +264,27 @@ void midi1_ump_rx_reset(struct midi1_ump_rx *rx);
  * @brief Feed one MIDI 1.0 wire byte into the RX parser.
  *
  * Handles running status, System Common status cancellation, interleaved
- * System Real-Time messages, and SysEx7 (MT=3) framing. An unterminated SysEx
- * interrupted by a non-real-time status byte is aborted without emitting a
- * terminating SysEx7 packet.
+ * System Real-Time messages, and SysEx7 (MT=3) framing. Per MIDI 1.0, any
+ * non-real-time status byte terminates an active SysEx by emitting the
+ * buffered payload as ``UMP_SYSEX7_END`` (or ``UMP_SYSEX7_COMPLETE`` if no
+ * ``UMP_SYSEX7_START`` was emitted) before processing the status byte. When
+ * that status byte is Tune Request (0xF6), two packets are produced.
  *
  * @param rx   Parser instance.
  * @param byte Incoming MIDI 1.0 byte.
- * @param out  Destination packet written when return value is 1.
- * @return 1 if a complete UMP was produced in ``out``, 0 if more bytes are
- *         needed (or the byte was ignored), or ``-EINVAL`` on NULL arguments.
+ * @param out  Destination array of ``MIDI1_UMP_RX_MAX_PACKETS`` packets; the
+ *             first ``N`` entries are written when the return value is ``N``.
+ * @return Number of complete UMP packets written to ``out`` (0 to
+ *         ``MIDI1_UMP_RX_MAX_PACKETS``), or ``-EINVAL`` on NULL arguments.
  */
-int midi1_ump_rx_byte(struct midi1_ump_rx *rx, uint8_t byte, struct midi_ump *out);
+int midi1_ump_rx_byte(struct midi1_ump_rx *rx, uint8_t byte,
+		      struct midi_ump out[MIDI1_UMP_RX_MAX_PACKETS]);
 
 /**
  * @brief Initialise a MIDI 1.0 UMP-to-TX encoder instance.
+ *
+ * When ``cfg`` is non-NULL, the referenced configuration structure must remain
+ * valid for the lifetime of ``tx``.
  *
  * @param tx  Encoder instance to initialise.
  * @param cfg Optional running status configuration; NULL disables running status.

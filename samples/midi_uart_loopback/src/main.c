@@ -10,7 +10,7 @@
  * Requires MIDI OUT connected to MIDI IN (e.g. a MIDI cable between ports or
  * Arduino D1 jumpered to D0 on FRDM-MCXE31B). Exercises SysEx7 framing, TX
  * running status refresh, 14-bit values, System Common status cancellation,
- * Note On velocity-0 conversion, and interleaved System Real-Time preemption
+ * Note On velocity-0 preservation, and interleaved System Real-Time preemption
  * over a real 31250-baud UART link.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
@@ -136,7 +136,7 @@ static int verify_sysex_chunk(const struct midi_ump ump, uint8_t expected_status
 		return -EIO;
 	}
 
-	len = midi1_ump_sysex7_unpack(ump, unpacked, sizeof(unpacked));
+	len = midi1_ump_sysex7_unpack(ump, unpacked);
 	if (len != (int)expected_len) {
 		printk("  FAIL: expected %u SysEx bytes, got %d\n", (unsigned int)expected_len,
 		       len);
@@ -347,7 +347,7 @@ static int run_test_running_status_and_common(const struct device *dev, struct l
 		return -EIO;
 	}
 
-	/* Note On with velocity 0 converts to Note Off on RX. */
+	/* Note On with velocity 0 remains Note On in MT=2 on RX. */
 	tx = UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, LOOPBACK_TEST_CHANNEL,
 				     LOOPBACK_TEST_NOTE, 0U);
 	ret = midi_send(dev, tx);
@@ -358,10 +358,10 @@ static int run_test_running_status_and_common(const struct device *dev, struct l
 	if (ret < 0) {
 		return ret;
 	}
-	if (UMP_MIDI_COMMAND(rx) != UMP_MIDI_NOTE_OFF || UMP_MIDI1_P1(rx) != LOOPBACK_TEST_NOTE ||
+	if (UMP_MIDI_COMMAND(rx) != UMP_MIDI_NOTE_ON || UMP_MIDI1_P1(rx) != LOOPBACK_TEST_NOTE ||
 	    UMP_MIDI1_P2(rx) != 0U) {
-		printk("  FAIL: vel=0 Note On did not convert to Note Off (cmd=0x%X)\n",
-		       (unsigned int)UMP_MIDI_COMMAND(rx));
+		printk("  FAIL: vel=0 Note On mismatch (cmd=0x%X vel=%u)\n",
+		       (unsigned int)UMP_MIDI_COMMAND(rx), (unsigned int)UMP_MIDI1_P2(rx));
 		return -EIO;
 	}
 
@@ -475,7 +475,7 @@ static int run_test_interleaved_realtime(const struct device *dev, struct loopba
 				return -EIO;
 			}
 
-			chunk_len = midi1_ump_sysex7_unpack(rx, chunk, sizeof(chunk));
+			chunk_len = midi1_ump_sysex7_unpack(rx, chunk);
 			if (chunk_len < 0 ||
 			    (reassembled_len + (size_t)chunk_len) > sizeof(reassembled)) {
 				printk("  FAIL: invalid SysEx7 chunk length (%d)\n", chunk_len);
@@ -607,7 +607,7 @@ static int process_stress_ump(const struct midi_ump ump, size_t *rx_offset, uint
 			return -EIO;
 		}
 
-		chunk_len = midi1_ump_sysex7_unpack(ump, chunk, sizeof(chunk));
+		chunk_len = midi1_ump_sysex7_unpack(ump, chunk);
 		if (chunk_len < 0 || (*rx_offset + (size_t)chunk_len) > LOOPBACK_STRESS_SYSEX_LEN) {
 			printk("  FAIL: invalid stress SysEx7 chunk len %d at offset %u\n",
 			       chunk_len, (unsigned int)*rx_offset);

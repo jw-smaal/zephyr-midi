@@ -22,13 +22,6 @@ config MIDI_BLE_ENCRYPT
 	  notification access to the BLE-MIDI Data I/O characteristic, as
 	  recommended by RP-052 and expected by macOS and iOS hosts.
 
-config MIDI_BLE_RX_CONVERT_NOTE_ON_VEL0
-	bool "Convert incoming Note On velocity 0 to Note Off"
-	default y
-	help
-	  When enabled, incoming MIDI 1.0 Note On messages with velocity 0 are
-	  emitted as UMP Note Off packets with velocity 0.
-
 config MIDI_BLE_RX_PLAYOUT
 	bool "De-jitter incoming BLE-MIDI messages using 13-bit timestamps"
 	default y

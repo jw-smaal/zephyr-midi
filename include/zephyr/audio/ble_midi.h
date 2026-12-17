@@ -169,14 +169,18 @@ struct ble_midi_tx_pkt {
 /**
  * @brief Initialise a BLE-MIDI 1.0 packet receiver instance.
  *
- * @param rx                   Receiver instance to initialise.
- * @param group                UMP group number (0 to 15).
- * @param convert_note_on_vel0 If true, Note On with velocity 0 emits Note Off.
- * @param cb                   Callback invoked for each decoded UMP packet.
- * @param user_data            Opaque pointer forwarded to ``cb``.
- * @return 0 on success, or ``-EINVAL`` if ``rx`` is NULL.
+ * When ``cfg`` is non-NULL, the referenced configuration structure must remain
+ * valid for the lifetime of ``rx``.
+ *
+ * @param rx        Receiver instance to initialise.
+ * @param cfg       Optional MIDI 1.0 receiver configuration; NULL defaults to
+ *                  UMP group 0.
+ * @param cb        Callback invoked for each decoded UMP packet.
+ * @param user_data Opaque pointer forwarded to ``cb``.
+ * @return 0 on success, or ``-EINVAL`` if ``rx`` is NULL or ``cfg->ump_group``
+ *         exceeds 15.
  */
-int ble_midi_rx_init(struct ble_midi_rx *rx, uint8_t group, bool convert_note_on_vel0,
+int ble_midi_rx_init(struct ble_midi_rx *rx, const struct midi1_ump_rx_config *cfg,
 		     ble_midi_rx_cb_t cb, void *user_data);
 
 /**

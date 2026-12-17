@@ -65,7 +65,7 @@ ZTEST(ble_midi, test_rx_single_and_multi_messages)
 	};
 
 	memset(&cap, 0, sizeof(cap));
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 
 	zassert_equal(ble_midi_rx_packet(&rx, pkt1, sizeof(pkt1)), 1);
 	zassert_equal(cap.count, 1U);
@@ -112,7 +112,7 @@ ZTEST(ble_midi, test_rx_running_status_rules)
 	};
 
 	memset(&cap, 0, sizeof(cap));
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 
 	zassert_equal(ble_midi_rx_packet(&rx, pkt, sizeof(pkt)), 4);
 	zassert_equal(cap.count, 4U);
@@ -167,7 +167,7 @@ ZTEST(ble_midi, test_rx_sysex_multi_packet_and_rt)
 	};
 
 	memset(&cap, 0, sizeof(cap));
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 
 	zassert_equal(ble_midi_rx_packet(&rx, pkt1, sizeof(pkt1)), 0);
 	/* Packet 2 emits SysEx7 START (6 bytes) + Timing Clock (0xF8). */
@@ -188,14 +188,14 @@ ZTEST(ble_midi, test_rx_sysex_multi_packet_and_rt)
 	/* Second emitted: SysEx7 START with 6 bytes (flushed on 7th byte 0x06). */
 	zassert_equal(UMP_MT(cap.packets[1]), UMP_MT_DATA_64);
 	zassert_equal(UMP_SYSEX7_STATUS(cap.packets[1]), UMP_SYSEX7_START);
-	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[1], unpacked, sizeof(unpacked)), 6);
+	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[1], unpacked), 6);
 	zassert_equal(unpacked[0], 0x7EU);
 	zassert_equal(unpacked[5], 0x05U);
 
 	/* Third emitted: SysEx7 END with 4 bytes (6, 7, 8, 9) @ 112 ms. */
 	zassert_equal(UMP_MT(cap.packets[2]), UMP_MT_DATA_64);
 	zassert_equal(UMP_SYSEX7_STATUS(cap.packets[2]), UMP_SYSEX7_END);
-	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[2], unpacked, sizeof(unpacked)), 4);
+	zassert_equal(midi1_ump_sysex7_unpack(cap.packets[2], unpacked), 4);
 	zassert_equal(unpacked[0], 0x06U);
 	zassert_equal(unpacked[3], 0x09U);
 	zassert_equal(cap.timestamps[2], 112U);
@@ -224,7 +224,7 @@ ZTEST(ble_midi, test_tx_encode_and_roundtrip)
 
 	memset(&cap, 0, sizeof(cap));
 	zassert_equal(ble_midi_tx_init(&tx), 0);
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 
 	/* Channel Voice round-trip. */
 	len = ble_midi_tx_encode(&tx, note_on, 500U, out, sizeof(out));
@@ -281,9 +281,9 @@ ZTEST(ble_midi, test_malformed_and_edge_cases)
 		UMP_MIDI1_CHANNEL_VOICE(0U, UMP_MIDI_NOTE_ON, 0U, TEST_NOTE_C4, TEST_VEL_DEFAULT);
 
 	memset(&cap, 0, sizeof(cap));
-	zassert_equal(ble_midi_rx_init(NULL, 0U, true, test_rx_cb, &cap), -EINVAL);
+	zassert_equal(ble_midi_rx_init(NULL, NULL, test_rx_cb, &cap), -EINVAL);
 	zassert_equal(ble_midi_tx_init(NULL), -EINVAL);
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 	zassert_equal(ble_midi_tx_init(&tx), 0);
 
 	zassert_equal(ble_midi_rx_packet(&rx, bad_header_bit7, sizeof(bad_header_bit7)), -EINVAL);
@@ -313,7 +313,7 @@ ZTEST(ble_midi, test_tx_coalescing_and_wrap_limit)
 
 	memset(&cap, 0, sizeof(cap));
 	zassert_equal(ble_midi_tx_init(&tx), 0);
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 
 	ble_midi_tx_pkt_begin(&pkt, buf, sizeof(buf));
 	/* 1st message @ 0x017E -> 5 bytes. */
@@ -357,7 +357,7 @@ ZTEST(ble_midi, test_tx_coalesce_sysex_and_mtu_split)
 
 	memset(&cap, 0, sizeof(cap));
 	zassert_equal(ble_midi_tx_init(&tx), 0);
-	zassert_equal(ble_midi_rx_init(&rx, 0U, true, test_rx_cb, &cap), 0);
+	zassert_equal(ble_midi_rx_init(&rx, NULL, test_rx_cb, &cap), 0);
 
 	/* Large MTU (64B): all 3 SysEx7 chunks coalesce into ONE BLE-MIDI packet! */
 	ble_midi_tx_pkt_begin(&pkt, buf, sizeof(buf));

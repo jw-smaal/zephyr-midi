@@ -65,13 +65,6 @@ config MIDI_UART_TX_RUNNING_STATUS_TIMEOUT_MS
 	  Maximum interval in milliseconds before re-inserting the status byte
 	  on transmit. Set to 0 to disable time-based re-insertion.
 
-config MIDI_UART_RX_CONVERT_NOTE_ON_VEL0
-	bool "Convert incoming Note On with velocity 0 to Note Off"
-	default y
-	help
-	  When enabled, incoming MIDI 1.0 Note On messages with velocity 0 are
-	  emitted as UMP Note Off packets with velocity 0.
-
 config MIDI_UART_RX_THREAD
 	bool "Spawn dedicated RX processing thread per MIDI UART instance"
 	default n

@@ -144,7 +144,7 @@ struct midi_ble_rx_playout {
 
 struct midi_ble_config {
 	const struct bt_gatt_service_static *svc;
-	uint8_t ump_group;
+	struct midi1_ump_rx_config rx_ump_cfg;
 };
 
 struct midi_ble_data {
@@ -852,8 +852,7 @@ static int midi_ble_init(const struct device *dev)
 	atomic_set(&data->tx_overruns, 0);
 	atomic_set(&data->tx_rt_overruns, 0);
 
-	ret = ble_midi_rx_init(&data->rx, cfg->ump_group,
-			       IS_ENABLED(CONFIG_MIDI_BLE_RX_CONVERT_NOTE_ON_VEL0),
+	ret = ble_midi_rx_init(&data->rx, &cfg->rx_ump_cfg,
 			       midi_ble_rx_ump_cb, (void *)dev);
 	if (ret != 0) {
 		return ret;
@@ -864,7 +863,7 @@ static int midi_ble_init(const struct device *dev)
 		return ret;
 	}
 
-	LOG_INF("%s initialised (UMP group %u)", dev->name, cfg->ump_group);
+	LOG_INF("%s initialised (UMP group %u)", dev->name, cfg->rx_ump_cfg.ump_group);
 	return 0;
 }
 
@@ -912,7 +911,7 @@ static DEVICE_API(midi, midi_ble_driver_api) = {
 	static struct midi_ble_data midi_ble_data_##inst;                                          \
 	static const struct midi_ble_config midi_ble_config_##inst = {                             \
 		.svc = &midi_ble_svc_##inst,                                                       \
-		.ump_group = DT_INST_PROP(inst, ump_group),                                        \
+		.rx_ump_cfg = {.ump_group = DT_INST_PROP(inst, ump_group)},                        \
 	};                                                                                         \
                                                                                                    \
 	DEVICE_DT_INST_DEFINE(inst, midi_ble_init, NULL, &midi_ble_data_##inst,                    \

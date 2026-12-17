@@ -45,10 +45,21 @@ LOG_MODULE_REGISTER(midi_uart, CONFIG_MIDI_LOG_LEVEL);
 
 struct midi_uart_config {
 	const struct device *uart;
-	uint8_t ump_group;
+	struct midi1_ump_rx_config rx_ump_cfg;
 #if defined(CONFIG_MIDI_UART_RX_THREAD)
 	k_thread_stack_t *rx_stack;
 	size_t rx_stack_size;
+#endif
+};
+
+static const struct midi1_ump_tx_config midi_uart_tx_cfg = {
+	.use_running_status = IS_ENABLED(CONFIG_MIDI_UART_TX_RUNNING_STATUS),
+#if defined(CONFIG_MIDI_UART_TX_RUNNING_STATUS)
+	.running_status_repeat = CONFIG_MIDI_UART_TX_RUNNING_STATUS_REPEAT,
+	.running_status_timeout_ms = CONFIG_MIDI_UART_TX_RUNNING_STATUS_TIMEOUT_MS,
+#else
+	.running_status_repeat = 0U,
+	.running_status_timeout_ms = 0U,
 #endif
 };
 
@@ -257,7 +268,7 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 static int midi_uart_rx_process(const struct device *dev, k_timeout_t timeout)
 {
 	struct midi_uart_data *data = dev->data;
-	struct midi_ump ump;
+	struct midi_ump ump[MIDI1_UMP_RX_MAX_PACKETS];
 	uint16_t item;
 	int ret;
 	int parsed;
@@ -273,12 +284,12 @@ static int midi_uart_rx_process(const struct device *dev, k_timeout_t timeout)
 	}
 
 	parsed = midi1_ump_rx_byte(&data->rx_ump, (uint8_t)FIELD_GET(MIDI_UART_RX_BYTE_MASK, item),
-				   &ump);
+				   ump);
 	if (parsed < 0) {
 		return parsed;
 	}
 
-	if (parsed == 1) {
+	if (parsed > 0) {
 		const struct midi_ops *ops;
 		void *user_data;
 		k_spinlock_key_t key;
@@ -289,7 +300,9 @@ static int midi_uart_rx_process(const struct device *dev, k_timeout_t timeout)
 		k_spin_unlock(&data->ops_lock, key);
 
 		if (ops != NULL && ops->rx_packet_cb != NULL) {
-			ops->rx_packet_cb(dev, ump, user_data);
+			for (int i = 0; i < parsed; i++) {
+				ops->rx_packet_cb(dev, ump[i], user_data);
+			}
 		}
 	}
 
@@ -346,7 +359,6 @@ static int midi_uart_init(const struct device *dev)
 {
 	const struct midi_uart_config *cfg = dev->config;
 	struct midi_uart_data *data = dev->data;
-	struct midi1_ump_tx_config tx_cfg;
 	int ret;
 
 	if (!device_is_ready(cfg->uart)) {
@@ -362,18 +374,17 @@ static int midi_uart_init(const struct device *dev)
 	atomic_set(&data->tx_overruns, 0);
 	atomic_set(&data->tx_rt_overruns, 0);
 
-	midi1_ump_rx_init(&data->rx_ump, cfg->ump_group,
-			  IS_ENABLED(CONFIG_MIDI_UART_RX_CONVERT_NOTE_ON_VEL0));
+	ret = midi1_ump_rx_init(&data->rx_ump, &cfg->rx_ump_cfg);
+	if (ret < 0) {
+		LOG_ERR("Failed to initialise RX UMP parser: %d", ret);
+		return ret;
+	}
 
-	tx_cfg.use_running_status = IS_ENABLED(CONFIG_MIDI_UART_TX_RUNNING_STATUS);
-#if defined(CONFIG_MIDI_UART_TX_RUNNING_STATUS)
-	tx_cfg.running_status_repeat = CONFIG_MIDI_UART_TX_RUNNING_STATUS_REPEAT;
-	tx_cfg.running_status_timeout_ms = CONFIG_MIDI_UART_TX_RUNNING_STATUS_TIMEOUT_MS;
-#else
-	tx_cfg.running_status_repeat = 0U;
-	tx_cfg.running_status_timeout_ms = 0U;
-#endif
-	midi1_ump_tx_init(&data->tx_ump, &tx_cfg);
+	ret = midi1_ump_tx_init(&data->tx_ump, &midi_uart_tx_cfg);
+	if (ret < 0) {
+		LOG_ERR("Failed to initialise TX UMP encoder: %d", ret);
+		return ret;
+	}
 
 	data->rx_gap = false;
 	k_msgq_init(&data->rx_msgq, (char *)data->rx_msgq_buf, MIDI_UART_MSGQ_ITEM_SIZE,
@@ -424,7 +435,7 @@ static DEVICE_API(midi, midi_uart_driver_api) = {
 	static struct midi_uart_data midi_uart_data_##inst;                                        \
 	static const struct midi_uart_config midi_uart_config_##inst = {                           \
 		.uart = DEVICE_DT_GET(DT_INST_BUS(inst)),                                          \
-		.ump_group = DT_INST_PROP(inst, ump_group),                                        \
+		.rx_ump_cfg = {.ump_group = DT_INST_PROP(inst, ump_group)},                        \
 		MIDI_UART_RX_STACK_CONFIG(inst)};                                                  \
 	DEVICE_DT_INST_DEFINE(inst, midi_uart_init, NULL, &midi_uart_data_##inst,                  \
 			      &midi_uart_config_##inst, POST_KERNEL, CONFIG_MIDI_INIT_PRIORITY,    \
