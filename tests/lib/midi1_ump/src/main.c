@@ -387,6 +387,38 @@ ZTEST(midi1_ump, test_rx_sysex7_framing_and_termination)
 	zassert_equal(UMP_SYSEX7_STATUS(ump[0]), UMP_SYSEX7_COMPLETE);
 	zassert_equal(midi1_ump_sysex7_unpack(ump[0], payload), 1);
 	zassert_equal(payload[0], 0x03U);
+
+	/*
+	 * 8-byte SysEx interrupted by System Reset (0xFF) after START was
+	 * emitted flushes END(2) before the System Reset.
+	 */
+	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_START, ump), 0);
+	for (uint8_t i = 1U; i <= 6U; i++) {
+		zassert_equal(midi1_ump_rx_byte(&rx, i, ump), 0);
+	}
+	zassert_equal(midi1_ump_rx_byte(&rx, 7U, ump), 1);
+	zassert_equal(UMP_SYSEX7_STATUS(ump[0]), UMP_SYSEX7_START);
+	zassert_equal(midi1_ump_rx_byte(&rx, 8U, ump), 0);
+
+	zassert_equal(midi1_ump_rx_byte(&rx, UMP_SYS_RESET, ump), 2);
+	zassert_equal(UMP_MT(ump[0]), UMP_MT_DATA_64);
+	zassert_equal(UMP_GROUP(ump[0]), 2U);
+	zassert_equal(UMP_SYSEX7_STATUS(ump[0]), UMP_SYSEX7_END);
+	zassert_equal(midi1_ump_sysex7_unpack(ump[0], payload), 2);
+	zassert_equal(payload[0], 7U);
+	zassert_equal(payload[1], 8U);
+	zassert_equal(UMP_MT(ump[1]), UMP_MT_SYS_RT_COMMON);
+	zassert_equal(UMP_GROUP(ump[1]), 2U);
+	zassert_equal(UMP_MIDI_STATUS(ump[1]), UMP_SYS_RESET);
+
+	/* Short SysEx (no START yet) interrupted by 0xFF resets without END. */
+	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_START, ump), 0);
+	zassert_equal(midi1_ump_rx_byte(&rx, 0x01U, ump), 0);
+	zassert_equal(midi1_ump_rx_byte(&rx, 0x02U, ump), 0);
+	zassert_equal(midi1_ump_rx_byte(&rx, UMP_SYS_RESET, ump), 1);
+	zassert_equal(UMP_MT(ump[0]), UMP_MT_SYS_RT_COMMON);
+	zassert_equal(UMP_MIDI_STATUS(ump[0]), UMP_SYS_RESET);
+	zassert_equal(midi1_ump_rx_byte(&rx, MIDI1_SYSEX_END, ump), 0);
 }
 
 ZTEST(midi1_ump, test_tx_running_status_repeat_and_timeout)

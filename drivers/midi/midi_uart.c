@@ -169,7 +169,6 @@ static int midi_uart_send_realtime(const struct device *dev, const struct midi_u
 	struct midi_uart_data *data = dev->data;
 	struct midi1_ump_tx rt_tmp;
 	uint8_t rt_byte = 0U;
-	bool is_rt = false;
 	k_spinlock_key_t key;
 	int len;
 
@@ -179,7 +178,7 @@ static int midi_uart_send_realtime(const struct device *dev, const struct midi_u
 	 * the running status or SysEx state of data->tx_ump.
 	 */
 	midi1_ump_tx_init(&rt_tmp, NULL);
-	len = midi1_ump_tx_encode(&rt_tmp, ump, 0U, &rt_byte, sizeof(rt_byte), &is_rt);
+	len = midi1_ump_tx_encode(&rt_tmp, ump, 0U, &rt_byte, sizeof(rt_byte), NULL);
 	if (len < 0) {
 		return len;
 	}
@@ -213,7 +212,6 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 	struct midi_uart_data *data = dev->data;
 	struct midi1_ump_tx next_tx;
 	uint8_t wire_buf[MIDI1_UMP_TX_MAX_BYTES];
-	bool is_rt = false;
 	k_spinlock_key_t key;
 	int len;
 
@@ -232,9 +230,14 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 		midi1_ump_tx_reset(&data->tx_ump);
 	}
 
+	/*
+	 * Encode against a local copy and commit to data->tx_ump only after
+	 * ring_buf_put() succeeds, so a -ENOBUFS drop does not leave running
+	 * status or SysEx state out of sync with the bytes on the wire.
+	 */
 	next_tx = data->tx_ump;
 	len = midi1_ump_tx_encode(&next_tx, ump, k_uptime_get_32(), wire_buf, sizeof(wire_buf),
-				  &is_rt);
+				  NULL);
 	if (len < 0) {
 		k_mutex_unlock(&data->tx_lock);
 		return len;
@@ -398,14 +401,14 @@ static int midi_uart_init(const struct device *dev)
 		return ret;
 	}
 
-	uart_irq_rx_enable(cfg->uart);
-
 #if defined(CONFIG_MIDI_UART_RX_THREAD)
 	k_thread_create(&data->rx_thread, cfg->rx_stack, cfg->rx_stack_size,
 			midi_uart_rx_thread_entry, (void *)dev, NULL, NULL,
 			CONFIG_MIDI_UART_RX_THREAD_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&data->rx_thread, dev->name);
 #endif
+
+	uart_irq_rx_enable(cfg->uart);
 
 	return 0;
 }

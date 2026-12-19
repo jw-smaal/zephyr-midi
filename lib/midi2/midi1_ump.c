@@ -232,10 +232,18 @@ static int handle_rx_status_byte(struct midi1_ump_rx *rx, uint8_t byte,
 			return 0;
 		}
 		if (byte == UMP_SYS_RESET) {
+			if (rx->in_sysex && rx->sysex_started) {
+				out[count] = midi1_ump_sysex7_pack(rx->cfg->ump_group,
+								   UMP_SYSEX7_END,
+								   rx->sysex_count,
+								   rx->sysex_buf);
+				count++;
+			}
 			midi1_ump_rx_reset(rx);
 		}
-		out[0] = UMP_SYS_RT_COMMON(rx->cfg->ump_group, byte, 0U, 0U);
-		return 1;
+		out[count] = UMP_SYS_RT_COMMON(rx->cfg->ump_group, byte, 0U, 0U);
+		count++;
+		return count;
 	}
 
 	/*

@@ -267,8 +267,9 @@ void midi1_ump_rx_reset(struct midi1_ump_rx *rx);
  * System Real-Time messages, and SysEx7 (MT=3) framing. Per MIDI 1.0, any
  * non-real-time status byte terminates an active SysEx by emitting the
  * buffered payload as ``UMP_SYSEX7_END`` (or ``UMP_SYSEX7_COMPLETE`` if no
- * ``UMP_SYSEX7_START`` was emitted) before processing the status byte. When
- * that status byte is Tune Request (0xF6), two packets are produced.
+ * ``UMP_SYSEX7_START`` was emitted) before processing the status byte. Two
+ * packets are produced when that status byte is Tune Request (0xF6), or when
+ * System Reset (0xFF) arrives after ``UMP_SYSEX7_START`` was emitted.
  *
  * @param rx   Parser instance.
  * @param byte Incoming MIDI 1.0 byte.
