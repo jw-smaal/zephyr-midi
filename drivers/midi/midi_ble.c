@@ -22,6 +22,25 @@
  * keyed to the sender's 13-bit RP-052 millisecond timestamps (RP-052 §9) so
  * inter-event spacing is restored before invoking the application callback.
  *
+ * Key design decisions:
+ * - Single Central and single instance: RP-052 defines one fixed GATT service
+ *   and characteristic UUID with no virtual-cable index. Additional peripheral
+ *   connections and writes from non-active connections are ignored or rejected,
+ *   and a build-time assertion restricts devicetree instances to one.
+ * - Locking hierarchy: ``conn_lock`` and ``ops_lock`` are ISR-safe leaf
+ *   spinlocks never held across callbacks or bt_conn_unref().
+ *   ``rx_lock`` -> ``rx_playout.lock`` is strictly one-way, and neither lock is
+ *   held across ``ops->rx_packet_cb()`` when playout is enabled. ``tx_lock``
+ *   does not nest with ``rx_lock`` or ``rx_playout.lock``.
+ * - TX shadow commit and retry: ``tx_state`` (encoder state and 64-bit
+ *   monotonic timestamp floor) is committed only after bt_gatt_notify_cb()
+ *   succeeds. Transient failures retain ``tx_pkt_buf`` and retry on notify
+ *   completion or after ``MIDI_BLE_TX_RETRY_MS`` so multi-packet SysEx remains
+ *   intact.
+ * - RX callback context: system workqueue with no driver locks held when
+ *   ``CONFIG_MIDI_BLE_RX_PLAYOUT`` is enabled; Bluetooth RX thread (holding
+ *   ``rx_lock``) when disabled.
+ *
  * @author Jan-Willem Smaal <usenet@gispen.org>
  * @date 2026-12-15
  */
@@ -55,6 +74,7 @@ LOG_MODULE_REGISTER(midi_ble, CONFIG_MIDI_LOG_LEVEL);
 #define MIDI_BLE_GATT_CHAR_ATTR_IDX       1U
 #define MIDI_BLE_SUPERVISION_TIMEOUT_10MS 400U
 #define MIDI_BLE_TX_WORK_MAX_LOOPS        8U
+#define MIDI_BLE_TX_RETRY_MS              5U
 
 #if defined(CONFIG_MIDI_BLE_ENCRYPT)
 #define MIDI_BLE_GATT_PERMS (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT)
@@ -64,8 +84,19 @@ LOG_MODULE_REGISTER(midi_ble, CONFIG_MIDI_LOG_LEVEL);
 
 struct midi_ble_tx_item {
 	struct midi_ump ump;
-	uint16_t timestamp_ms;
+	int64_t timestamp_ms;
 	bool is_rt;
+};
+
+/*
+ * Committed or shadow TX state paired with the built packet in tx_pkt_buf.
+ * Bundled so a successful bt_gatt_notify_cb() commits encoder state and the
+ * 64-bit monotonic timestamp floor in one assignment.
+ */
+struct midi_ble_tx_state {
+	struct ble_midi_tx encoder;
+	int64_t last_ts_ms;
+	bool has_last_ts;
 };
 
 struct midi_ble_config {
@@ -84,7 +115,7 @@ struct midi_ble_data {
 	void *user_data;
 
 	struct ble_midi_rx rx;
-	struct ble_midi_tx tx;
+	struct midi_ble_tx_state tx_state;
 #if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
 	struct midi_ble_rx_playout rx_playout;
 #endif
@@ -97,10 +128,14 @@ struct midi_ble_data {
 	struct k_msgq tx_rt_msgq;
 	struct midi_ble_tx_item tx_rt_msgq_buf[CONFIG_MIDI_BLE_TX_RT_QUEUE_SIZE];
 
-	struct k_work tx_work;
+	struct k_work_delayable tx_work;
 	uint8_t tx_pkt_buf[CONFIG_MIDI_BLE_TX_MAX_PAYLOAD];
 	struct midi_ble_tx_item pending_item;
 	bool has_pending_item;
+	struct midi_ble_tx_state pending_tx;
+	/* Non-zero while tx_pkt_buf holds a built packet awaiting retry. */
+	uint16_t pending_pkt_len;
+	atomic_t tx_retry_pending;
 
 	atomic_t rx_overruns;
 	atomic_t tx_overruns;
@@ -142,9 +177,118 @@ static bool midi_ble_tx_dequeue(struct midi_ble_data *data, struct midi_ble_tx_i
 	return false;
 }
 
+static bool midi_ble_tx_has_queued(struct midi_ble_data *data)
+{
+	return data->has_pending_item ||
+	       k_msgq_num_used_get(&data->tx_rt_msgq) > 0U ||
+	       k_msgq_num_used_get(&data->tx_msgq) > 0U;
+}
+
+static void midi_ble_tx_reset_locked(struct midi_ble_data *data)
+{
+	(void)k_work_cancel_delayable(&data->tx_work);
+	atomic_set(&data->tx_retry_pending, 0);
+	data->has_pending_item = false;
+	data->pending_pkt_len = 0U;
+	data->tx_state.has_last_ts = false;
+	data->tx_state.last_ts_ms = 0;
+	k_msgq_purge(&data->tx_rt_msgq);
+	k_msgq_purge(&data->tx_msgq);
+	ble_midi_tx_reset(&data->tx_state.encoder);
+}
+
+static bool midi_ble_notify_is_transient(int err)
+{
+	return err == -ENOMEM || err == -ENOBUFS || err == -EAGAIN || err == -EPERM;
+}
+
+static void midi_ble_tx_notify_complete(struct bt_conn *conn, void *user_data)
+{
+	struct midi_ble_data *data = (struct midi_ble_data *)user_data;
+
+	ARG_UNUSED(conn);
+
+	if (atomic_get(&data->tx_retry_pending) != 0) {
+		(void)k_work_reschedule(&data->tx_work, K_NO_WAIT);
+	}
+}
+
+static int midi_ble_tx_send_pkt(struct midi_ble_data *data, struct bt_conn *conn,
+				const struct bt_gatt_attr *io_attr, const uint8_t *buf,
+				uint16_t len)
+{
+	struct bt_gatt_notify_params params = {
+		.attr = io_attr,
+		.data = buf,
+		.len = len,
+		.func = midi_ble_tx_notify_complete,
+		.user_data = data,
+	};
+
+	return bt_gatt_notify_cb(conn, &params);
+}
+
+static size_t midi_ble_tx_build_pkt(struct midi_ble_data *data, size_t max_payload,
+				    struct midi_ble_tx_state *next)
+{
+	const struct device *dev = data->dev;
+	struct ble_midi_tx_pkt pkt;
+	struct midi_ble_tx_item item;
+
+	*next = data->tx_state;
+	ble_midi_tx_pkt_begin(&pkt, data->tx_pkt_buf, max_payload);
+
+	while (midi_ble_tx_dequeue(data, &item)) {
+		int64_t ts_ms = item.timestamp_ms;
+		int ret;
+
+		/*
+		 * RP-052 §9: Sender timestamps must be monotonically
+		 * non-decreasing. Clamp against the last emitted 64-bit
+		 * uptime timestamp so RT preemption or concurrent callers
+		 * cannot send a timestamp backwards, while preserving pauses
+		 * longer than half the 13-bit wrap period.
+		 */
+		if (next->has_last_ts && ts_ms < next->last_ts_ms) {
+			ts_ms = next->last_ts_ms;
+		}
+
+		ret = ble_midi_tx_pkt_append(&next->encoder, &pkt, item.ump,
+					     (uint16_t)(ts_ms & BLE_MIDI_TIMESTAMP_MASK));
+		if (ret == -EAGAIN || ret == -ENOBUFS) {
+			if (pkt.len > 0U) {
+				/* Flush current packet and retry item next iteration. */
+				data->pending_item = item;
+				data->has_pending_item = true;
+				break;
+			}
+			/* Single UMP did not fit even in an empty packet -> drop. */
+			if (item.is_rt) {
+				atomic_inc(&data->tx_rt_overruns);
+			} else {
+				atomic_inc(&data->tx_overruns);
+			}
+			continue;
+		}
+
+		if (ret < 0) {
+			LOG_DBG("%s dropped invalid TX UMP (err=%d)", dev->name, ret);
+			continue;
+		}
+
+		if (ret > 0) {
+			next->last_ts_ms = ts_ms;
+			next->has_last_ts = true;
+		}
+	}
+
+	return pkt.len;
+}
+
 static void midi_ble_tx_work_handler(struct k_work *work)
 {
-	struct midi_ble_data *data = CONTAINER_OF(work, struct midi_ble_data, tx_work);
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct midi_ble_data *data = CONTAINER_OF(dwork, struct midi_ble_data, tx_work);
 	const struct device *dev = data->dev;
 	const struct midi_ble_config *cfg = dev->config;
 	const struct bt_gatt_attr *io_attr = &cfg->svc->attrs[MIDI_BLE_GATT_CHAR_ATTR_IDX];
@@ -163,9 +307,7 @@ static void midi_ble_tx_work_handler(struct k_work *work)
 			bt_conn_unref(conn);
 		}
 		k_mutex_lock(&data->tx_lock, K_FOREVER);
-		data->has_pending_item = false;
-		k_msgq_purge(&data->tx_rt_msgq);
-		k_msgq_purge(&data->tx_msgq);
+		midi_ble_tx_reset_locked(data);
 		k_mutex_unlock(&data->tx_lock);
 		return;
 	}
@@ -173,74 +315,40 @@ static void midi_ble_tx_work_handler(struct k_work *work)
 	max_payload = midi_ble_effective_payload(conn);
 
 	k_mutex_lock(&data->tx_lock, K_FOREVER);
+	atomic_set(&data->tx_retry_pending, 0);
 
 	for (uint32_t loop = 0U; loop < MIDI_BLE_TX_WORK_MAX_LOOPS; loop++) {
-		struct ble_midi_tx next_tx;
-		struct ble_midi_tx_pkt pkt;
-		struct midi_ble_tx_item item;
-		bool batch_has_rt = false;
 		int ret;
 
-		next_tx = data->tx;
-		ble_midi_tx_pkt_begin(&pkt, data->tx_pkt_buf, max_payload);
-
-		while (midi_ble_tx_dequeue(data, &item)) {
-			ret = ble_midi_tx_pkt_append(&next_tx, &pkt, item.ump, item.timestamp_ms);
-			if (ret == -EAGAIN || ret == -ENOBUFS) {
-				if (pkt.len > 0U) {
-					/* Flush current packet and retry item next iteration. */
-					data->pending_item = item;
-					data->has_pending_item = true;
-					break;
-				}
-				/* Single UMP did not fit even in an empty packet -> drop. */
-				if (item.is_rt) {
-					atomic_inc(&data->tx_rt_overruns);
-				} else {
-					atomic_inc(&data->tx_overruns);
-				}
-				continue;
-			}
-
-			if (ret < 0) {
-				LOG_DBG("%s dropped invalid TX UMP (err=%d)", dev->name, ret);
-				continue;
-			}
-
-			if (item.is_rt) {
-				batch_has_rt = true;
+		if (data->pending_pkt_len == 0U) {
+			data->pending_pkt_len = (uint16_t)midi_ble_tx_build_pkt(data, max_payload,
+										&data->pending_tx);
+			if (data->pending_pkt_len == 0U) {
+				break;
 			}
 		}
 
-		if (pkt.len == 0U) {
-			break;
-		}
-
-		ret = bt_gatt_notify(conn, io_attr, pkt.buf, (uint16_t)pkt.len);
+		ret = midi_ble_tx_send_pkt(data, conn, io_attr, data->tx_pkt_buf,
+					   data->pending_pkt_len);
 		if (ret == 0) {
-			data->tx = next_tx;
+			data->tx_state = data->pending_tx;
+			data->pending_pkt_len = 0U;
+		} else if (midi_ble_notify_is_transient(ret)) {
+			atomic_set(&data->tx_retry_pending, 1);
+			(void)k_work_reschedule(&data->tx_work, K_MSEC(MIDI_BLE_TX_RETRY_MS));
+			break;
 		} else {
-			if (ret == -ENOMEM || ret == -ENOBUFS) {
-				if (batch_has_rt) {
-					atomic_inc(&data->tx_rt_overruns);
-				} else {
-					atomic_inc(&data->tx_overruns);
-				}
-			}
+			data->pending_pkt_len = 0U;
 			break;
 		}
 
-		if (!data->has_pending_item &&
-		    k_msgq_num_used_get(&data->tx_rt_msgq) == 0U &&
-		    k_msgq_num_used_get(&data->tx_msgq) == 0U) {
+		if (!midi_ble_tx_has_queued(data)) {
 			break;
 		}
 	}
 
-	if (data->has_pending_item ||
-	    k_msgq_num_used_get(&data->tx_rt_msgq) > 0U ||
-	    k_msgq_num_used_get(&data->tx_msgq) > 0U) {
-		k_work_submit(&data->tx_work);
+	if (data->pending_pkt_len == 0U && midi_ble_tx_has_queued(data)) {
+		(void)k_work_schedule(&data->tx_work, K_NO_WAIT);
 	}
 
 	k_mutex_unlock(&data->tx_lock);
@@ -336,11 +444,30 @@ static ssize_t midi_ble_gatt_write(struct bt_conn *conn, const struct bt_gatt_at
 
 static void midi_ble_ccc_changed(const struct device *dev, uint16_t value)
 {
+	struct midi_ble_data *data = dev->data;
+
 	if (value == BT_GATT_CCC_NOTIFY) {
 		LOG_INF("%s notifications enabled", dev->name);
 	} else {
 		LOG_INF("%s notifications disabled", dev->name);
+		k_mutex_lock(&data->tx_lock, K_FOREVER);
+		midi_ble_tx_reset_locked(data);
+		k_mutex_unlock(&data->tx_lock);
 	}
+}
+
+static void midi_ble_reset_session(struct midi_ble_data *data)
+{
+	k_mutex_lock(&data->rx_lock, K_FOREVER);
+	ble_midi_rx_reset(&data->rx);
+#if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
+	midi_ble_rx_playout_reset(&data->rx_playout);
+#endif
+	k_mutex_unlock(&data->rx_lock);
+
+	k_mutex_lock(&data->tx_lock, K_FOREVER);
+	midi_ble_tx_reset_locked(data);
+	k_mutex_unlock(&data->tx_lock);
 }
 
 static void midi_ble_connected(const struct device *dev, struct bt_conn *conn, uint8_t err)
@@ -372,19 +499,7 @@ static void midi_ble_connected(const struct device *dev, struct bt_conn *conn, u
 	data->conn = bt_conn_ref(conn);
 	k_spin_unlock(&data->conn_lock, key);
 
-	k_mutex_lock(&data->rx_lock, K_FOREVER);
-	ble_midi_rx_reset(&data->rx);
-#if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
-	midi_ble_rx_playout_reset(&data->rx_playout);
-#endif
-	k_mutex_unlock(&data->rx_lock);
-
-	k_mutex_lock(&data->tx_lock, K_FOREVER);
-	data->has_pending_item = false;
-	k_msgq_purge(&data->tx_rt_msgq);
-	k_msgq_purge(&data->tx_msgq);
-	ble_midi_tx_reset(&data->tx);
-	k_mutex_unlock(&data->tx_lock);
+	midi_ble_reset_session(data);
 
 	/* RP-052 §4: Request a connection interval of 15 ms or less. */
 	ret = bt_conn_le_param_update(conn, &param);
@@ -412,21 +527,9 @@ static void midi_ble_disconnected(const struct device *dev, struct bt_conn *conn
 		return;
 	}
 
+	/* Drop the final reference outside conn_lock (BT teardown must not run locked). */
 	bt_conn_unref(old_conn);
-
-	k_mutex_lock(&data->rx_lock, K_FOREVER);
-	ble_midi_rx_reset(&data->rx);
-#if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
-	midi_ble_rx_playout_reset(&data->rx_playout);
-#endif
-	k_mutex_unlock(&data->rx_lock);
-
-	k_mutex_lock(&data->tx_lock, K_FOREVER);
-	data->has_pending_item = false;
-	k_msgq_purge(&data->tx_rt_msgq);
-	k_msgq_purge(&data->tx_msgq);
-	ble_midi_tx_reset(&data->tx);
-	k_mutex_unlock(&data->tx_lock);
+	midi_ble_reset_session(data);
 }
 
 static int midi_ble_set_ops(const struct device *dev, const struct midi_ops *ops, void *user_data)
@@ -459,7 +562,7 @@ static int midi_ble_send(const struct device *dev, const struct midi_ump ump)
 	}
 
 	item.ump = ump;
-	item.timestamp_ms = (uint16_t)(k_uptime_get_32() & BLE_MIDI_TIMESTAMP_MASK);
+	item.timestamp_ms = k_uptime_get();
 	item.is_rt = (UMP_MT(ump) == UMP_MT_SYS_RT_COMMON &&
 		      UMP_MIDI_STATUS(ump) >= MIDI1_REALTIME_MIN);
 
@@ -477,17 +580,8 @@ static int midi_ble_send(const struct device *dev, const struct midi_ump ump)
 		}
 	}
 
-	k_work_submit(&data->tx_work);
+	(void)k_work_schedule(&data->tx_work, K_NO_WAIT);
 	return 0;
-}
-
-static int midi_ble_process(const struct device *dev, k_timeout_t timeout)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(timeout);
-
-	/* Incoming BLE-MIDI writes are delivered directly from the BT RX thread. */
-	return -ENOSYS;
 }
 
 static int midi_ble_get_stats(const struct device *dev, struct midi_stats *stats)
@@ -521,7 +615,7 @@ static int midi_ble_init(const struct device *dev)
 	data->dev = dev;
 	k_mutex_init(&data->tx_lock);
 	k_mutex_init(&data->rx_lock);
-	k_work_init(&data->tx_work, midi_ble_tx_work_handler);
+	k_work_init_delayable(&data->tx_work, midi_ble_tx_work_handler);
 #if defined(CONFIG_MIDI_BLE_RX_PLAYOUT)
 	midi_ble_rx_playout_init(&data->rx_playout, midi_ble_playout_deliver_cb, (void *)dev);
 #endif
@@ -535,7 +629,11 @@ static int midi_ble_init(const struct device *dev)
 	data->user_data = NULL;
 	data->conn = NULL;
 	data->has_pending_item = false;
+	data->pending_pkt_len = 0U;
+	data->tx_state.has_last_ts = false;
+	data->tx_state.last_ts_ms = 0;
 
+	atomic_set(&data->tx_retry_pending, 0);
 	atomic_set(&data->rx_overruns, 0);
 	atomic_set(&data->tx_overruns, 0);
 	atomic_set(&data->tx_rt_overruns, 0);
@@ -546,7 +644,7 @@ static int midi_ble_init(const struct device *dev)
 		return ret;
 	}
 
-	ret = ble_midi_tx_init(&data->tx);
+	ret = ble_midi_tx_init(&data->tx_state.encoder);
 	if (ret != 0) {
 		return ret;
 	}
@@ -558,7 +656,6 @@ static int midi_ble_init(const struct device *dev)
 static DEVICE_API(midi, midi_ble_driver_api) = {
 	.send = midi_ble_send,
 	.set_ops = midi_ble_set_ops,
-	.process = midi_ble_process,
 	.get_stats = midi_ble_get_stats,
 	.reset_stats = midi_ble_reset_stats,
 };
@@ -606,6 +703,8 @@ static DEVICE_API(midi, midi_ble_driver_api) = {
 			      &midi_ble_config_##inst, POST_KERNEL, CONFIG_MIDI_INIT_PRIORITY,     \
 			      &midi_ble_driver_api);
 
+BUILD_ASSERT(CONFIG_MIDI_BLE_CONN_INTERVAL_MIN <= CONFIG_MIDI_BLE_CONN_INTERVAL_MAX,
+	     "CONFIG_MIDI_BLE_CONN_INTERVAL_MIN must not exceed CONFIG_MIDI_BLE_CONN_INTERVAL_MAX");
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) <= 1,
 	     "Only a single zephyr,midi-ble instance is supported");
 
