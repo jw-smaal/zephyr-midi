@@ -1,0 +1,40 @@
+/*
+ * Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file frdm_mcxa156.overlay
+ * @author Jan-Willem Smaal <usenet@gispen.org>
+ * @date 20261219
+ * @brief Devicetree overlay for MIDI 1.0 monitor on NXP FRDM-MCXA156.
+ *
+ * Configures pinmux_lpuart2 on the Arduino socket connector J1
+ * (P2_11 RX / P2_10 TX on D0/D1), binds midi0 to LPUART2 at 31250 baud,
+ * and binds midi_clock_meas_0 to CTIMER0 for hardware BPM measurement
+ * of incoming MIDI Real-Time Clock (0xF8) pulses.
+ */
+
+/ {
+	midi_clock_meas_0: midi-clock-meas-0 {
+		compatible = "zephyr,midi-clock-meas";
+		counter = <&ctimer0>;
+		ppqn = <24>;
+		status = "okay";
+	};
+};
+
+&lpuart1 {
+	status = "okay";
+	current-speed = <31250>;
+	midi0: midi {
+		compatible = "zephyr,midi-uart";
+		ump-group = <0>;
+		status = "okay";
+	};
+};
+
+&ctimer0 {
+	status = "okay";
+};
+
