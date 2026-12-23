@@ -167,6 +167,9 @@ Aftertouch, All Notes Off, and Real-Time Clock / Start / Stop.
 Samples
 -------
 
+Per-sample build and flash commands are documented in each sample's
+``README.rst``.
+
 Driver and clock samples (hardware-verified on ``frdm_mcxc242``,
 ``frdm_mcxc444``, ``frdm_mcxe31b``, ``frdm_mcxn947/mcxn947/cpu0``, and
 ``frdm_rw612``):
@@ -241,7 +244,7 @@ Future Work
 -----------
 
 * **Shared RX playout for packetised MIDI transports (including optional
-  Network MIDI 2.0 JR)**: ``drivers/midi/midi_ble.c`` implements a
+  Network MIDI 2.0 JR)**: ``drivers/midi/midi_ble_playout.c`` implements a
   fixed-lookahead RX playout buffer with minimum-offset and first-order
   clock-skew tracking for RP-052 13-bit (1 kHz) timestamps. Jitter Reduction
   (``UMP_MT_UTILITY`` JR Clock / JR Timestamp) is optional in the Network

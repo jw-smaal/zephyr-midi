@@ -69,18 +69,29 @@ Requirements
 Building and Flashing
 *********************
 
-With ``zephyr-midi`` listed in your ``west.yml`` manifest:
+Run the commands below from the ``zephyr-midi`` repository directory (with
+``zephyr-midi`` listed in your ``west.yml`` manifest). If ``zephyr-midi`` is
+cloned outside ``west.yml``, append ``-DZEPHYR_EXTRA_MODULES="$PWD"`` after
+``--`` (for example,
+``west build -b bbc_microbit_v2 -p always samples/midi_ble -- -DZEPHYR_EXTRA_MODULES="$PWD"``).
+
+Zephyr 4.5 defaults Nordic DKs (``nrf52dk``, ``nrf5340dk``) to the ``nrfutil``
+flash runner. Where ``nrfutil`` is not installed (for example, on Apple Silicon
+macOS), pass ``-DBOARD_FLASH_RUNNER=jlink`` at build time (or
+``west flash -r jlink`` / ``west flash -r nrfjprog``).
+
+For ``frdm_mcxw72``:
 
 .. code-block:: console
 
    west build -b frdm_mcxw72 -p always samples/midi_ble
    west flash
 
-For Nordic boards:
+For ``nrf52dk/nrf52832`` and ``bbc_microbit_v2``:
 
 .. code-block:: console
 
-   west build -b nrf52dk/nrf52832 -p always samples/midi_ble
+   west build -b nrf52dk/nrf52832 -p always samples/midi_ble -- -DBOARD_FLASH_RUNNER=jlink
    west flash
 
    west build -b bbc_microbit_v2 -p always samples/midi_ble
@@ -91,11 +102,11 @@ flash ``samples/midi_ble`` on the application core):
 
 .. code-block:: console
 
-   west build -b nrf5340dk/nrf5340/cpunet -p always zephyr/samples/bluetooth/hci_ipc
-   west flash -r jlink
+   west build -b nrf5340dk/nrf5340/cpunet -p always "$ZEPHYR_BASE/samples/bluetooth/hci_ipc" -- -DBOARD_FLASH_RUNNER=jlink
+   west flash
 
-   west build -b nrf5340dk/nrf5340/cpuapp -p always samples/midi_ble
-   west flash -r jlink
+   west build -b nrf5340dk/nrf5340/cpuapp -p always samples/midi_ble -- -DBOARD_FLASH_RUNNER=jlink
+   west flash
 
 To disable the BLE <-> UART MIDI bridge on boards that define ``midi0``:
 

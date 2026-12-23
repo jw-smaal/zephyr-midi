@@ -24,9 +24,25 @@ Requirements
 Building and Flashing
 *********************
 
-With ``zephyr-midi`` listed in your ``west.yml`` manifest:
+Run from the ``zephyr-midi`` repository directory with ``zephyr-midi`` listed
+in your ``west.yml`` manifest:
 
 .. code-block:: console
 
    west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit
+   west flash
+
+If ``zephyr-midi`` is cloned outside ``west.yml``:
+
+.. code-block:: console
+
+   west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit -- -DZEPHYR_EXTRA_MODULES="$PWD"
+   west flash
+
+To disable the RX timestamp playout buffer and deliver decoded UMPs directly
+from the Bluetooth RX thread:
+
+.. code-block:: console
+
+   west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit -- -DCONFIG_MIDI_BLE_RX_PLAYOUT=n
    west flash
