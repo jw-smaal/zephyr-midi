@@ -44,5 +44,5 @@ from the Bluetooth RX thread:
 
 .. code-block:: console
 
-   west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit -- -DCONFIG_MIDI_BLE_RX_PLAYOUT=n
+   west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit -- -DCONFIG_BT_MIDI_RX_PLAYOUT=n
    west flash

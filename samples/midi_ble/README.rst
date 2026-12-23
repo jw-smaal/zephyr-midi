@@ -48,11 +48,11 @@ the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
     (header D2, RX) and P1.05 (header D3, TX); ``uart0`` remains the USB-UART
     console and ``cpunet`` runs ``zephyr/samples/bluetooth/hci_ipc``.
 - **RX timestamp playout buffer**:
-  Enabled by default (``CONFIG_MIDI_BLE_RX_PLAYOUT=y``, 25 ms lookahead) so
+  Enabled by default (``CONFIG_BT_MIDI_RX_PLAYOUT=y``, 25 ms lookahead) so
   incoming BLE-MIDI events are scheduled according to their 13-bit RP-052
   millisecond timestamps rather than raw BLE connection-interval bursts.
-  Adjust lookahead with ``CONFIG_MIDI_BLE_RX_PLAYOUT_LOOKAHEAD_MS`` or disable
-  with ``-DCONFIG_MIDI_BLE_RX_PLAYOUT=n``. BLE-to-UART clock receive and
+  Adjust lookahead with ``CONFIG_BT_MIDI_RX_PLAYOUT_LOOKAHEAD_MS`` or disable
+  with ``-DCONFIG_BT_MIDI_RX_PLAYOUT=n``. BLE-to-UART clock receive and
   playout has been hardware-verified on ``frdm_mcxw72``, ``nrf52dk/nrf52832``,
   and ``nrf5340dk/nrf5340/cpuapp``; UART-to-BLE clock transmit has not yet
   been measured.

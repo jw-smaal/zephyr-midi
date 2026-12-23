@@ -7,6 +7,7 @@ rsource "lib/midi_msg/Kconfig"
 rsource "lib/midi2/Kconfig"
 rsource "lib/ble_midi/Kconfig"
 rsource "lib/harmonic/Kconfig"
+rsource "subsys/bluetooth/services/midi/Kconfig"
 rsource "drivers/midi/Kconfig"
 rsource "drivers/midi_clock/Kconfig"
 

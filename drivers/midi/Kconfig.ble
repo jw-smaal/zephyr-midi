@@ -1,94 +1,13 @@
 # Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
 # SPDX-License-Identifier: Apache-2.0
 
-menuconfig MIDI_BLE
+config MIDI_BLE
 	bool "BLE-MIDI 1.0 peripheral driver"
 	default y
 	depends on DT_HAS_ZEPHYR_MIDI_BLE_ENABLED
 	depends on BT_PERIPHERAL
-	select BLE_MIDI_CODEC
+	select BT_MIDI
 	help
-	  Enable the BLE-MIDI 1.0 (MMA/AMEI RP-052) GATT peripheral driver
-	  implementing the generic Zephyr MIDI driver API.
-
-if MIDI_BLE
-
-config MIDI_BLE_ENCRYPT
-	bool "Require link encryption for MIDI I/O characteristic"
-	default y if BT_SMP
-	depends on BT_SMP
-	help
-	  Require an encrypted Bluetooth LE link for read, write, and
-	  notification access to the BLE-MIDI Data I/O characteristic, as
-	  recommended by RP-052 and expected by macOS and iOS hosts.
-
-config MIDI_BLE_RX_PLAYOUT
-	bool "De-jitter incoming BLE-MIDI messages using 13-bit timestamps"
-	default y
-	help
-	  Schedule incoming UMP delivery using the sender's 13-bit RP-052
-	  millisecond timestamps and a fixed lookahead buffer to remove BLE
-	  connection-interval bunching and RF retry jitter. Disable to deliver
-	  decoded messages immediately from the Bluetooth RX thread.
-
-config MIDI_BLE_RX_PLAYOUT_LOOKAHEAD_MS
-	int "RX timestamp playout lookahead (ms)"
-	default 25
-	range 5 100
-	depends on MIDI_BLE_RX_PLAYOUT
-	help
-	  Fixed lookahead delay applied when scheduling incoming BLE-MIDI
-	  messages. Values of 20 to 25 ms absorb normal 15 ms connection
-	  intervals; 35 to 45 ms also absorb single RF retransmissions.
-
-config MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE
-	int "RX timestamp playout queue size (packets)"
-	default 64
-	range 8 256
-	depends on MIDI_BLE_RX_PLAYOUT
-	help
-	  Capacity in UMP packets of the per-instance RX timestamp playout
-	  buffer. Incoming messages that arrive when the buffer is full are
-	  dropped and counted in rx_overruns.
-
-config MIDI_BLE_CONN_INTERVAL_MIN
-	int "Preferred minimum connection interval (1.25 ms units)"
-	default 6
-	range 6 12
-	help
-	  Minimum BLE connection interval requested on connect (units of
-	  1.25 ms). Default 6 corresponds to 7.5 ms.
-
-config MIDI_BLE_CONN_INTERVAL_MAX
-	int "Preferred maximum connection interval (1.25 ms units)"
-	default 12
-	range 6 12
-	help
-	  Maximum BLE connection interval requested on connect (units of
-	  1.25 ms). RP-052 §4 specifies 15 ms (12 units) or less.
-
-config MIDI_BLE_TX_QUEUE_SIZE
-	int "BLE-MIDI TX UMP queue size (packets)"
-	default 32
-	range 8 256
-	help
-	  Capacity in UMP packets of the per-instance regular transmit queue
-	  written by midi_send() (ISR-safe) and drained by the TX work item.
-
-config MIDI_BLE_TX_RT_QUEUE_SIZE
-	int "BLE-MIDI TX System Real-Time queue size (packets)"
-	default 8
-	range 4 64
-	help
-	  Capacity in UMP packets of the priority transmit queue for System
-	  Real-Time messages (0xF8 to 0xFF), drained ahead of regular traffic.
-
-config MIDI_BLE_TX_MAX_PAYLOAD
-	int "Maximum coalesced BLE-MIDI TX payload (bytes)"
-	default 64
-	range 20 244
-	help
-	  Upper bound on the per-instance TX coalescing buffer in bytes. The
-	  effective limit per notification is min(ATT_MTU - 3, this value).
-
-endif # MIDI_BLE
+	  Enable the generic Zephyr MIDI device driver wrapper around the
+	  Bluetooth LE MIDI 1.0 (MMA/AMEI RP-052) GATT service for
+	  zephyr,midi-ble devicetree nodes.

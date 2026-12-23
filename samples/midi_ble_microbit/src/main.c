@@ -21,10 +21,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/audio/ble_midi.h>
 #include <zephyr/audio/midi_msg.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/services/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/midi.h>
@@ -62,7 +62,7 @@ static struct microbit_synth synth_ctx;
 
 static const struct bt_data ble_midi_ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
-	BT_DATA_BYTES(BT_DATA_UUID128_ALL, BLE_MIDI_SERVICE_UUID_VAL),
+	BT_DATA_BYTES(BT_DATA_UUID128_ALL, BT_UUID_MIDI_SERVICE_VAL),
 };
 
 static const struct bt_data ble_midi_sd[] = {

@@ -4,19 +4,19 @@
  */
 
 /**
- * @file midi_ble_playout.h
- * @brief Internal RX timestamp playout buffer for the BLE-MIDI driver.
+ * @file midi_playout.h
+ * @brief Internal RX timestamp playout buffer for the BLE-MIDI service.
  *
  * Schedules incoming UMP packets using the sender's 13-bit RP-052 millisecond
  * timestamps and a fixed lookahead delay so Bluetooth LE connection-interval
  * bunching and RF retransmission jitter are removed prior to delivery.
  *
  * @author Jan-Willem Smaal <usenet@gispen.org>
- * @date 2026-12-19
+ * @date 2026-12-23
  */
 
-#ifndef ZEPHYR_DRIVERS_MIDI_MIDI_BLE_PLAYOUT_H_
-#define ZEPHYR_DRIVERS_MIDI_MIDI_BLE_PLAYOUT_H_
+#ifndef ZEPHYR_SUBSYS_BLUETOOTH_SERVICES_MIDI_PLAYOUT_H_
+#define ZEPHYR_SUBSYS_BLUETOOTH_SERVICES_MIDI_PLAYOUT_H_
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -32,12 +32,12 @@ extern "C" {
  * @brief Delivery callback invoked from the system workqueue when an item is due.
  *
  * @param ump       Universal MIDI Packet ready for delivery.
- * @param user_data Opaque pointer registered with midi_ble_rx_playout_init().
+ * @param user_data Opaque pointer registered with bt_midi_rx_playout_init().
  */
-typedef void (*midi_ble_rx_playout_cb_t)(struct midi_ump ump, void *user_data);
+typedef void (*bt_midi_rx_playout_cb_t)(struct midi_ump ump, void *user_data);
 
 /** @brief Single scheduled entry in the RX playout FIFO. */
-struct midi_ble_rx_item {
+struct bt_midi_rx_item {
 	struct midi_ump ump;
 	int64_t due_ticks;
 };
@@ -54,12 +54,12 @@ struct midi_ble_rx_item {
  * - Lock ordering: caller's ``rx_lock`` -> ``po->lock``. ``po->lock`` is never
  *   held across ``deliver_cb``.
  */
-struct midi_ble_rx_playout {
+struct bt_midi_rx_playout {
 	struct k_mutex lock;
 	struct k_work_delayable work;
 	struct k_msgq queue;
-	struct midi_ble_rx_item queue_buf[CONFIG_MIDI_BLE_RX_PLAYOUT_QUEUE_SIZE];
-	midi_ble_rx_playout_cb_t deliver_cb;
+	struct bt_midi_rx_item queue_buf[CONFIG_BT_MIDI_RX_PLAYOUT_QUEUE_SIZE];
+	bt_midi_rx_playout_cb_t deliver_cb;
 	void *user_data;
 	bool synced;
 	uint16_t last_ts13;
@@ -82,15 +82,15 @@ struct midi_ble_rx_playout {
  * @param deliver_cb Callback invoked on the system workqueue when items are due.
  * @param user_data  Opaque pointer passed to @p deliver_cb.
  */
-void midi_ble_rx_playout_init(struct midi_ble_rx_playout *po,
-			      midi_ble_rx_playout_cb_t deliver_cb, void *user_data);
+void bt_midi_rx_playout_init(struct bt_midi_rx_playout *po,
+			     bt_midi_rx_playout_cb_t deliver_cb, void *user_data);
 
 /**
  * @brief Cancel pending work, purge queued packets, and clear clock-sync state.
  *
  * @param po Playout instance to reset.
  */
-void midi_ble_rx_playout_reset(struct midi_ble_rx_playout *po);
+void bt_midi_rx_playout_reset(struct bt_midi_rx_playout *po);
 
 /**
  * @brief Enqueue an incoming UMP packet for timestamped playout.
@@ -102,10 +102,10 @@ void midi_ble_rx_playout_reset(struct midi_ble_rx_playout *po);
  * @retval 0        Packet queued and work item armed if required.
  * @retval -ENOBUFS Playout queue is full; packet was dropped.
  */
-int midi_ble_rx_playout_push(struct midi_ble_rx_playout *po, struct midi_ump ump, uint16_t ts13);
+int bt_midi_rx_playout_push(struct bt_midi_rx_playout *po, struct midi_ump ump, uint16_t ts13);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* ZEPHYR_DRIVERS_MIDI_MIDI_BLE_PLAYOUT_H_ */
+#endif /* ZEPHYR_SUBSYS_BLUETOOTH_SERVICES_MIDI_PLAYOUT_H_ */
