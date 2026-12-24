@@ -25,6 +25,7 @@
 #include <zephyr/audio/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/midi.h>
+#include <zephyr/sys/util.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,14 +45,22 @@ extern "C" {
 #define MIDI_PORT_UMP_GROUP_DEFAULT   0U
 /** @brief Maximum valid UMP group number (0 to 15). */
 #define MIDI_PORT_UMP_GROUP_MAX       15U
-/** @brief 7-bit mask for MIDI 1.0 data bytes. */
-#define MIDI_PORT_DATA_MASK           0x7FU
-/** @brief Bit shift separating 7-bit LSB and MSB in 14-bit Pitch Bend values. */
-#define MIDI_PORT_PITCH_BEND_SHIFT    7U
+/** @brief Bitmask for the lower 7-bit LSB of a 14-bit MIDI value. */
+#define MIDI_PORT_14BIT_LSB_MASK      GENMASK(6, 0)
+/** @brief Bitmask for the upper 7-bit MSB of a 14-bit MIDI value. */
+#define MIDI_PORT_14BIT_MSB_MASK      GENMASK(13, 7)
 /** @brief Centre value for 14-bit MIDI Pitch Bend (8192). */
 #define MIDI_PORT_PITCH_BEND_CENTER   0x2000U
 /** @brief Maximum value for 14-bit MIDI Pitch Bend (16383). */
 #define MIDI_PORT_PITCH_BEND_MAX      0x3FFFU
+/** @brief Centre value for 14-bit MIDI values (8192). */
+#define MIDI_PORT_14BIT_CENTER        0x2000U
+/** @brief Maximum value for 14-bit MIDI values (16383). */
+#define MIDI_PORT_14BIT_MAX           0x3FFFU
+/** @brief Maximum MSB controller number supporting 14-bit CC pairs (0 to 31). */
+#define MIDI_PORT_CC_14BIT_MSB_MAX    31U
+/** @brief Controller offset from 14-bit CC MSB (0 to 31) to its LSB pair (32 to 63). */
+#define MIDI_PORT_CC_14BIT_LSB_OFFSET 32U
 /** @brief Unused parameter placeholder for single- or zero-parameter UMPs. */
 #define MIDI_PORT_UNUSED_PARAM        0U
 /** @brief MIDI Channel Mode controller number for All Sound Off. */
@@ -259,6 +268,47 @@ static inline int midi_port_control_change(const struct midi_port *port,
 }
 
 /**
+ * @brief Transmit a 14-bit MIDI 1.0 Control Change pair (MSB then LSB).
+ *
+ * Sends the upper 7 bits on @p controller (0 to 31) followed by the lower
+ * 7 bits on ``controller + 32`` (32 to 63).
+ *
+ * @param port       Initialised port handle.
+ * @param controller MSB controller number (0 to 31).
+ * @param value      14-bit controller value (0 to 16383).
+ * @return 0 on success, ``-EINVAL`` if @p port is invalid or @p controller
+ *         exceeds 31, or negative errno from midi_send().
+ */
+static inline int midi_port_control_change_14bit(const struct midi_port *port,
+						 uint8_t controller,
+						 uint16_t value)
+{
+	uint8_t msb;
+	uint8_t lsb;
+	int err;
+
+	if (port == NULL || port->dev == NULL) {
+		return -EINVAL;
+	}
+
+	if (controller > MIDI_PORT_CC_14BIT_MSB_MAX) {
+		return -EINVAL;
+	}
+
+	msb = (uint8_t)FIELD_GET(MIDI_PORT_14BIT_MSB_MASK, value);
+	lsb = (uint8_t)FIELD_GET(MIDI_PORT_14BIT_LSB_MASK, value);
+
+	err = midi_port_control_change(port, controller, msb);
+	if (err != 0) {
+		return err;
+	}
+
+	return midi_port_control_change(port,
+					(uint8_t)(controller + MIDI_PORT_CC_14BIT_LSB_OFFSET),
+					lsb);
+}
+
+/**
  * @brief Transmit a MIDI Program Change message.
  *
  * @param port    Initialised port handle.
@@ -327,9 +377,8 @@ static inline int midi_port_pitch_bend(const struct midi_port *port,
 		return -EINVAL;
 	}
 
-	lsb = (uint8_t)(value & MIDI_PORT_DATA_MASK);
-	msb = (uint8_t)((value >> MIDI_PORT_PITCH_BEND_SHIFT) &
-			MIDI_PORT_DATA_MASK);
+	lsb = (uint8_t)FIELD_GET(MIDI_PORT_14BIT_LSB_MASK, value);
+	msb = (uint8_t)FIELD_GET(MIDI_PORT_14BIT_MSB_MASK, value);
 	ump = UMP_MIDI1_CHANNEL_VOICE(port->group, UMP_MIDI_PITCH_BEND,
 				      port->channel, lsb, msb);
 
