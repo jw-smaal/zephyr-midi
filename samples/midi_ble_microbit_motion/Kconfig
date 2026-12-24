@@ -9,38 +9,31 @@ config MIDI_BLE_MOTION_CHANNEL
 	  MIDI 1.0 channel number (1 to 16) used for outgoing motion controller
 	  messages.
 
-config MIDI_BLE_MOTION_MOD_WHEEL
-	bool "Enable Modulation Wheel CC 1 (accelerometer Y axis)"
-	default y
-	help
-	  Transmit MIDI Control Change 1 (Modulation Wheel) from accelerometer
-	  Y-axis tilt (pitch).
-
-config MIDI_BLE_MOTION_FILTER_CUTOFF
-	bool "Enable Filter Cutoff CC (magnetometer yaw)"
-	default y
-	help
-	  Transmit a MIDI Control Change message for Filter Cutoff from
-	  relative magnetometer heading (yaw), with button A re-zeroing.
-
-config MIDI_BLE_MOTION_FILTER_CUTOFF_CC
-	int "MIDI CC number for Filter Cutoff (0-119)"
-	depends on MIDI_BLE_MOTION_FILTER_CUTOFF
-	default 74
+config MIDI_BLE_MOTION_CC
+	int "MIDI CC number to transmit (0-119)"
+	default 1
 	range 0 119
 	help
-	  MIDI 1.0 Control Change number (0 to 119) used for Filter Cutoff.
-	  Defaults to CC 74 (Brightness / Filter Cutoff); set to match the
-	  target synthesiser (for example, 24 on the Korg modwave).
+	  MIDI 1.0 Control Change number (0 to 119) driven by accelerometer
+	  Y-axis bipolar tilt. Defaults to CC 1 (Modulation Wheel). Must be
+	  in the range 0 to 31 when CONFIG_MIDI_BLE_MOTION_14BIT_CC is enabled.
+
+config MIDI_BLE_MOTION_14BIT_CC
+	bool "Enable 14-bit MIDI Control Change (MSB + LSB pair)"
+	default n
+	help
+	  Transmit 14-bit Control Change values (0 to 16383) as an MSB/LSB
+	  pair on CONFIG_MIDI_BLE_MOTION_CC (0 to 31) and
+	  CONFIG_MIDI_BLE_MOTION_CC + 32 (32 to 63). Leave disabled for
+	  standard 7-bit Control Change (0 to 127).
 
 config MIDI_BLE_MOTION_IDLE_TIMEOUT_S
 	int "Stationary idle timeout in seconds (0 to disable)"
 	default 10
 	range 0 3600
 	help
-	  Seconds without outgoing MIDI changes or button activity before
-	  entering stationary idle mode (suspending the magnetometer and
-	  lowering the accelerometer rate to 10 Hz). Set to 0 to disable
-	  stationary idle sleep while connected.
+	  Seconds without outgoing MIDI changes before entering stationary
+	  idle mode (lowering the accelerometer rate to 10 Hz). Set to 0 to
+	  disable stationary idle sleep while connected.
 
 source "Kconfig.zephyr"
