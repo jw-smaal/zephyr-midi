@@ -1,0 +1,36 @@
+# Copyright 2026 Jan-Willem Smaal <usenet@gispen.org>
+# SPDX-License-Identifier: Apache-2.0
+
+config MIDI_BLE_MOTION_CHANNEL
+	int "MIDI channel to transmit on (1-16)"
+	default 1
+	range 1 16
+	help
+	  MIDI 1.0 channel number (1 to 16) used for outgoing motion controller
+	  messages.
+
+config MIDI_BLE_MOTION_MOD_WHEEL
+	bool "Enable Modulation Wheel CC 1 (accelerometer Y axis)"
+	default y
+	help
+	  Transmit MIDI Control Change 1 (Modulation Wheel) from accelerometer
+	  Y-axis tilt (pitch).
+
+config MIDI_BLE_MOTION_FILTER_CUTOFF
+	bool "Enable Filter Cutoff CC (magnetometer yaw)"
+	default y
+	help
+	  Transmit a MIDI Control Change message for Filter Cutoff from
+	  relative magnetometer heading (yaw), with button A re-zeroing.
+
+config MIDI_BLE_MOTION_FILTER_CUTOFF_CC
+	int "MIDI CC number for Filter Cutoff (0-119)"
+	depends on MIDI_BLE_MOTION_FILTER_CUTOFF
+	default 74
+	range 0 119
+	help
+	  MIDI 1.0 Control Change number (0 to 119) used for Filter Cutoff.
+	  Defaults to CC 74 (Brightness / Filter Cutoff); set to match the
+	  target synthesiser (for example, 24 on the Korg modwave).
+
+source "Kconfig.zephyr"
