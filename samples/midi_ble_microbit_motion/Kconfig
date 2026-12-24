@@ -33,4 +33,14 @@ config MIDI_BLE_MOTION_FILTER_CUTOFF_CC
 	  Defaults to CC 74 (Brightness / Filter Cutoff); set to match the
 	  target synthesiser (for example, 24 on the Korg modwave).
 
+config MIDI_BLE_MOTION_IDLE_TIMEOUT_S
+	int "Stationary idle timeout in seconds (0 to disable)"
+	default 10
+	range 0 3600
+	help
+	  Seconds without outgoing MIDI changes or button activity before
+	  entering stationary idle mode (suspending the magnetometer and
+	  lowering the accelerometer rate to 10 Hz). Set to 0 to disable
+	  stationary idle sleep while connected.
+
 source "Kconfig.zephyr"

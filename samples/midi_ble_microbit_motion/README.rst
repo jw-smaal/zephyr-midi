@@ -57,6 +57,37 @@ Libraries Reused
 - **MIDI Port Helpers** (``<zephyr/audio/midi_port.h>``):
   ``midi_port_init()`` and ``midi_port_control_change()`` over ``midi_ble`` /
   ``BT_MIDI``.
+- **Zephyr State Machine Framework** (``<zephyr/smf.h>``, ``CONFIG_SMF=y``):
+  ``smf_set_initial()``, ``smf_set_state()``, and ``smf_run_state()`` for the
+  power-management state machine.
+- **Zephyr Device Power Management** (``<zephyr/pm/device.h>``,
+  ``CONFIG_PM_DEVICE=y``, ``CONFIG_PM_DEVICE_RUNTIME=y``):
+  ``pm_device_action_run()`` to suspend and resume ``accel0`` and ``magn0``,
+  and runtime PM to suspend ``i2c0`` (``TWIM``) between transfers.
+
+Power Management
+****************
+
+The sample runs a three-state SMF power controller:
+
+- **DISCONNECTED** (at boot and after BLE disconnect): both ``accel0`` and
+  ``magn0`` are suspended and the main thread blocks indefinitely on a
+  semaphore (no sensor polling). Advertising uses ``BT_LE_ADV_CONN_FAST_1``
+  (30 to 60 ms) for 30 seconds before switching to ``BT_GAP_ADV_SLOW_INT_MIN``
+  to ``BT_GAP_ADV_SLOW_INT_MAX`` (1.0 to 1.2 s).
+- **ACTIVE** (connected and moving): enabled sensors run at 100 Hz with
+  10 ms polling and 50 ms MIDI evaluation. Each transmitted CC message or
+  button A press resets the inactivity timer.
+- **IDLE** (connected with no outgoing MIDI change or button press for
+  ``CONFIG_MIDI_BLE_MOTION_IDLE_TIMEOUT_S`` seconds, default 10): ``magn0`` is
+  suspended and ``accel0`` drops to 10 Hz polled every 100 ms. A deviation of
+  80 mg or more on any accelerometer axis, or a button A press (which also
+  re-zeroes the yaw reference), returns immediately to **ACTIVE**.
+
+``battery.conf`` disables UART, console, and logging (preventing ``uart0`` RX
+from keeping the high-frequency clock active), pins the BLE connection
+interval to 15 ms (top of the RP-052 range), and sets radio TX power to
+-4 dBm. ``CMakeLists.txt`` applies ``battery.conf`` by default.
 
 Configuration
 *************
@@ -74,10 +105,13 @@ number are configured in ``prj.conf``:
    CONFIG_MIDI_BLE_MOTION_MOD_WHEEL=y
    CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF=y
    CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF_CC=24
+   CONFIG_MIDI_BLE_MOTION_IDLE_TIMEOUT_S=10
 
 ``CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF_CC`` accepts Control Change numbers ``0``
 to ``119`` (Kconfig default ``74``); ``prj.conf`` sets ``24`` for the Korg
-modwave. Omit it when ``CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF=n``.
+modwave. Omit it when ``CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF=n``. Set
+``CONFIG_MIDI_BLE_MOTION_IDLE_TIMEOUT_S=0`` to disable stationary idle sleep
+while connected.
 
 Either controller can be set to ``n`` to omit its sensor polling, filter state,
 and MIDI output. At least one controller must remain enabled. For example, to
@@ -100,16 +134,17 @@ Building and Flashing
 *********************
 
 Run from the ``zephyr-midi`` repository directory with ``zephyr-midi`` listed
-in your ``west.yml`` manifest:
+in your ``west.yml`` manifest. ``CMakeLists.txt`` applies ``battery.conf`` by
+default (UART and serial logging disabled):
 
 .. code-block:: console
 
    west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit_motion
    west flash
 
-If ``zephyr-midi`` is cloned outside ``west.yml``:
+To build with serial console logging enabled instead:
 
 .. code-block:: console
 
-   west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit_motion -- -DZEPHYR_EXTRA_MODULES="$PWD"
+   west build -b bbc_microbit_v2 -p always samples/midi_ble_microbit_motion -- -DEXTRA_CONF_FILE=""
    west flash

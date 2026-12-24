@@ -14,6 +14,11 @@
  * and Filter Cutoff (configurable CC, default CC 74) over Bluetooth LE
  * (``midi_ble``).
  *
+ * Uses the Zephyr State Machine Framework (SMF) and device power management
+ * to suspend both sensors while disconnected (with fast-to-slow advertising)
+ * and to suspend the magnetometer with 10 Hz accelerometer wake polling after
+ * inactivity while connected.
+ *
  * @author Jan-Willem Smaal <usenet@gispen.org>
  * @date 2026-12-24
  */
@@ -29,6 +34,7 @@
 #include <zephyr/audio/midi_port.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gap.h>
 #include <zephyr/bluetooth/services/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -40,6 +46,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/math/interpolation.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/smf.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
@@ -61,12 +69,32 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL) ||
 #define MOTION_USE_MAGN 1
 #endif
 
-#define MIDI_BLE_NODE          DT_NODELABEL(midi_ble0)
+#if defined(CONFIG_LIS2DH) && DT_NODE_HAS_STATUS_OKAY(DT_ALIAS(accel0))
+#define MOTION_HAS_ACCEL_DEV 1
+#endif
+
+#if defined(CONFIG_LIS2MDL) && DT_NODE_HAS_STATUS_OKAY(DT_ALIAS(magn0))
+#define MOTION_HAS_MAGN_DEV 1
+#endif
+
 #if defined(MOTION_USE_ACCEL)
+BUILD_ASSERT(IS_ENABLED(CONFIG_LIS2DH),
+	     "CONFIG_MIDI_BLE_MOTION_MOD_WHEEL requires CONFIG_LIS2DH");
+#endif
+
+#if defined(MOTION_USE_MAGN)
+BUILD_ASSERT(IS_ENABLED(CONFIG_LIS2MDL),
+	     "CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF requires CONFIG_LIS2MDL");
+#endif
+
+#define MIDI_BLE_NODE          DT_NODELABEL(midi_ble0)
+#if defined(MOTION_HAS_ACCEL_DEV)
 #define ACCEL_NODE             DT_ALIAS(accel0)
 #endif
-#if defined(MOTION_USE_MAGN)
+#if defined(MOTION_HAS_MAGN_DEV)
 #define MAGN_NODE              DT_ALIAS(magn0)
+#endif
+#if defined(MOTION_USE_MAGN)
 #define BTN_A_NODE             DT_ALIAS(sw0)
 #endif
 
@@ -79,26 +107,39 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL) ||
 #define MIDI_CC_VALUE_MIN      0U
 #define MIDI_CC_VALUE_MAX      127U
 
-#define SENSOR_ODR_HZ          100
-#define SAMPLE_PERIOD_MS       10
-#define UPDATE_PERIOD_MS       50
-#define UPDATE_DIVIDER         ((uint32_t)(UPDATE_PERIOD_MS / SAMPLE_PERIOD_MS))
+#define SENSOR_ODR_ACTIVE_HZ    100
+#define SENSOR_ODR_IDLE_HZ      10
+#define SAMPLE_PERIOD_MS        10
+#define IDLE_POLL_PERIOD_MS     100
+#define UPDATE_PERIOD_MS        50
+#define UPDATE_DIVIDER          ((uint32_t)(UPDATE_PERIOD_MS / SAMPLE_PERIOD_MS))
+#define MAGN_WAKEUP_DELAY_MS    20
 
-#define FIR_NUM_TAPS           10U
-#define FIR_BLOCK_SIZE         1U
-#define FIR_STATE_LEN          (FIR_NUM_TAPS + FIR_BLOCK_SIZE - 1U)
-#define FIR_TAP_WEIGHT         (1.0f / (float32_t)FIR_NUM_TAPS)
+#define FIR_NUM_TAPS            10U
+#define FIR_BLOCK_SIZE          1U
+#define FIR_STATE_LEN           (FIR_NUM_TAPS + FIR_BLOCK_SIZE - 1U)
+#define FIR_TAP_WEIGHT          (1.0f / (float32_t)FIR_NUM_TAPS)
 
-#define ACCEL_FULL_THROW_MG    850
-#define ACCEL_DEADZONE_MG      60
-#define YAW_FULL_THROW_DEG     90
-#define CC_MIN_DELTA           2U
+#define ACCEL_FULL_THROW_MG     850
+#define ACCEL_DEADZONE_MG       60
+#define YAW_FULL_THROW_DEG      90
+#define CC_MIN_DELTA            2U
+#define WAKE_MOTION_THRESH_MG   80
+#define ACCEL_NUM_AXES          3U
+#define IDLE_TIMEOUT_MS         ((int64_t)CONFIG_MIDI_BLE_MOTION_IDLE_TIMEOUT_S * MSEC_PER_SEC)
 
-#define PI_F                   3.14159265358979323846f
-#define TWO_PI_F               (2.0f * PI_F)
-#define RAD_TO_DEG_F           (180.0f / PI_F)
+#define PI_F                    3.14159265358979323846f
+#define TWO_PI_F                (2.0f * PI_F)
+#define RAD_TO_DEG_F            (180.0f / PI_F)
 
-#define ADV_RESTART_DELAY      K_MSEC(100)
+#define ADV_RESTART_DELAY       K_MSEC(100)
+#define ADV_FAST_DURATION       K_SECONDS(30)
+
+enum motion_power_state {
+	STATE_DISCONNECTED = 0,
+	STATE_ACTIVE,
+	STATE_IDLE,
+};
 
 struct fir_channel {
 	arm_fir_instance_f32 inst;
@@ -108,19 +149,30 @@ struct fir_channel {
 };
 
 struct motion_ctrl_ctx {
-#if defined(MOTION_USE_ACCEL)
+	/* Must be the first member so SMF_CTX() casts safely. */
+	struct smf_ctx smf;
+#if defined(MOTION_HAS_ACCEL_DEV)
 	const struct device *accel_dev;
+	int32_t idle_ref_mg[ACCEL_NUM_AXES];
+	bool idle_ref_valid;
+#endif
+#if defined(MOTION_HAS_MAGN_DEV)
+	const struct device *magn_dev;
 #endif
 #if defined(MOTION_USE_MAGN)
-	const struct device *magn_dev;
 	struct gpio_dt_spec btn_a;
 	bool has_btn_a;
 	bool btn_a_prev;
+	bool rezero_on_wake;
 #endif
 	struct midi_port port;
+	struct k_sem wake_sem;
 	struct k_work_delayable adv_work;
+	struct k_work_delayable adv_slow_work;
 	atomic_t connected;
 	atomic_t reset_tracking;
+	int64_t last_activity_ms;
+	uint32_t tick_count;
 #if defined(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL)
 	struct fir_channel ay;
 	uint8_t last_mod;
@@ -137,6 +189,7 @@ struct motion_ctrl_ctx {
 };
 
 static struct motion_ctrl_ctx ctrl_ctx;
+static const struct smf_state motion_states[];
 
 static const float32_t fir_ma_coeffs[FIR_NUM_TAPS] = {
 	FIR_TAP_WEIGHT, FIR_TAP_WEIGHT, FIR_TAP_WEIGHT, FIR_TAP_WEIGHT, FIR_TAP_WEIGHT,
@@ -176,6 +229,98 @@ static const struct bt_data ble_midi_sd[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME,
 		sizeof(CONFIG_BT_DEVICE_NAME) - 1U),
 };
+
+static const struct bt_le_adv_param ble_midi_adv_slow = BT_LE_ADV_PARAM_INIT(
+	BT_LE_ADV_OPT_CONN, BT_GAP_ADV_SLOW_INT_MIN, BT_GAP_ADV_SLOW_INT_MAX, NULL);
+
+static void sensor_pm_suspend(const struct device *dev, const char *name)
+{
+	int err;
+
+	err = pm_device_action_run(dev, PM_DEVICE_ACTION_SUSPEND);
+	if (err != 0 && err != -EALREADY) {
+		LOG_WRN("Failed to suspend %s (%d)", name, err);
+	}
+}
+
+static void sensor_pm_resume(const struct device *dev, const char *name)
+{
+	int err;
+
+	err = pm_device_action_run(dev, PM_DEVICE_ACTION_RESUME);
+	if (err != 0 && err != -EALREADY) {
+		LOG_WRN("Failed to resume %s (%d)", name, err);
+	}
+}
+
+#if defined(MOTION_HAS_ACCEL_DEV)
+static void accel_set_odr(const struct device *accel_dev, int32_t odr_hz)
+{
+	struct sensor_value odr = {
+		.val1 = odr_hz,
+		.val2 = 0,
+	};
+	int err;
+
+	err = sensor_attr_set(accel_dev, SENSOR_CHAN_ACCEL_XYZ,
+			      SENSOR_ATTR_SAMPLING_FREQUENCY, &odr);
+	if (err != 0) {
+		LOG_WRN("Failed to set accel0 ODR to %" PRId32 " Hz (%d)", odr_hz, err);
+	}
+}
+
+static int32_t abs_diff_i32(int32_t a, int32_t b)
+{
+	if (a > b) {
+		return a - b;
+	}
+
+	return b - a;
+}
+
+static bool motion_accel_detected_wake(struct motion_ctrl_ctx *ctx)
+{
+	struct sensor_value accel[ACCEL_NUM_AXES];
+	int32_t sample_mg[ACCEL_NUM_AXES];
+	size_t i;
+	int err;
+
+	err = sensor_sample_fetch_chan(ctx->accel_dev, SENSOR_CHAN_ACCEL_XYZ);
+	if (err == -ENODATA) {
+		return false;
+	}
+	if (err != 0) {
+		LOG_WRN("idle accel sample fetch failed (%d)", err);
+		return false;
+	}
+
+	err = sensor_channel_get(ctx->accel_dev, SENSOR_CHAN_ACCEL_XYZ, accel);
+	if (err != 0) {
+		LOG_WRN("idle accel channel get failed (%d)", err);
+		return false;
+	}
+
+	for (i = 0U; i < ACCEL_NUM_AXES; i++) {
+		sample_mg[i] = sensor_ms2_to_mg(&accel[i]);
+	}
+
+	if (!ctx->idle_ref_valid) {
+		for (i = 0U; i < ACCEL_NUM_AXES; i++) {
+			ctx->idle_ref_mg[i] = sample_mg[i];
+		}
+		ctx->idle_ref_valid = true;
+		return false;
+	}
+
+	for (i = 0U; i < ACCEL_NUM_AXES; i++) {
+		if (abs_diff_i32(sample_mg[i], ctx->idle_ref_mg[i]) >= WAKE_MOTION_THRESH_MG) {
+			return true;
+		}
+	}
+
+	return false;
+}
+#endif /* MOTION_HAS_ACCEL_DEV */
 
 static void fir_channel_init(struct fir_channel *ch)
 {
@@ -301,39 +446,42 @@ static void motion_sample_magn(struct motion_ctrl_ctx *ctx)
 	(void)fir_channel_push(&ctx->mx, mx);
 	(void)fir_channel_push(&ctx->my, my);
 
-	if (!ctx->yaw_ref_set) {
+	if (!ctx->yaw_ref_set || ctx->rezero_on_wake) {
 		ctx->yaw_ref_rad = atan2f(ctx->my.last_out, ctx->mx.last_out);
 		ctx->yaw_ref_set = true;
+		if (ctx->rezero_on_wake) {
+			ctx->rezero_on_wake = false;
+			ctx->cutoff_valid = false;
+			LOG_INF("Yaw reference re-zeroed on wake");
+		}
 	}
 }
 
-static void motion_poll_rezero_button(struct motion_ctrl_ctx *ctx)
+static bool motion_button_a_pressed(struct motion_ctrl_ctx *ctx)
 {
 	int val;
 	bool pressed;
+	bool rising;
 
 	if (!ctx->has_btn_a) {
-		return;
+		return false;
 	}
 
 	val = gpio_pin_get_dt(&ctx->btn_a);
 	if (val < 0) {
-		return;
+		return false;
 	}
 
 	pressed = (val > 0);
-	if (pressed && !ctx->btn_a_prev && ctx->mx.primed && ctx->my.primed) {
-		ctx->yaw_ref_rad = atan2f(ctx->my.last_out, ctx->mx.last_out);
-		ctx->yaw_ref_set = true;
-		ctx->cutoff_valid = false;
-		LOG_INF("Yaw reference re-zeroed");
-	}
+	rising = (pressed && !ctx->btn_a_prev);
 	ctx->btn_a_prev = pressed;
+	return rising;
 }
 #endif /* MOTION_USE_MAGN */
 
-static void motion_publish_midi(struct motion_ctrl_ctx *ctx)
+static bool motion_publish_midi(struct motion_ctrl_ctx *ctx)
 {
+	bool sent = false;
 	int err;
 
 	if (atomic_cas(&ctx->reset_tracking, 1, 0)) {
@@ -346,7 +494,7 @@ static void motion_publish_midi(struct motion_ctrl_ctx *ctx)
 	}
 
 	if (atomic_get(&ctx->connected) == 0) {
-		return;
+		return false;
 	}
 
 #if defined(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL)
@@ -363,6 +511,7 @@ static void motion_publish_midi(struct motion_ctrl_ctx *ctx)
 			if (err == 0) {
 				ctx->last_mod = mod_val;
 				ctx->mod_valid = true;
+				sent = true;
 				LOG_INF("TX CC %" PRIu8 " (Mod Wheel): %" PRIu8
 					" (ay=%" PRId32 " mg)",
 					(uint8_t)MIDI_CC_MOD_WHEEL, mod_val, ay_mg);
@@ -389,6 +538,7 @@ static void motion_publish_midi(struct motion_ctrl_ctx *ctx)
 			if (err == 0) {
 				ctx->last_cutoff = cutoff_val;
 				ctx->cutoff_valid = true;
+				sent = true;
 				LOG_INF("TX CC %" PRIu8 " (Filter Cutoff): %" PRIu8
 					" (yaw=%" PRId32 " deg)",
 					MIDI_CC_FILTER_CUTOFF, cutoff_val, yaw_deg);
@@ -398,7 +548,182 @@ static void motion_publish_midi(struct motion_ctrl_ctx *ctx)
 		}
 	}
 #endif
+
+	return sent;
 }
+
+static void state_disconnected_entry(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+#if defined(MOTION_HAS_ACCEL_DEV)
+	sensor_pm_suspend(ctx->accel_dev, "accel0");
+#endif
+#if defined(MOTION_HAS_MAGN_DEV)
+	sensor_pm_suspend(ctx->magn_dev, "magn0");
+#endif
+
+	LOG_INF("Power state: DISCONNECTED (sensors suspended)");
+
+	if (atomic_get(&ctx->connected) == 0) {
+		(void)k_work_reschedule(&ctx->adv_work, ADV_RESTART_DELAY);
+	}
+}
+
+static enum smf_state_result state_disconnected_run(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+	if (atomic_get(&ctx->connected) != 0) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_ACTIVE]);
+		return SMF_EVENT_HANDLED;
+	}
+
+	(void)k_sem_take(&ctx->wake_sem, K_FOREVER);
+
+	if (atomic_get(&ctx->connected) != 0) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_ACTIVE]);
+	}
+
+	return SMF_EVENT_HANDLED;
+}
+
+static void state_disconnected_exit(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+	(void)k_work_cancel_delayable(&ctx->adv_work);
+	(void)k_work_cancel_delayable(&ctx->adv_slow_work);
+}
+
+static void state_active_entry(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+#if defined(MOTION_USE_ACCEL)
+	sensor_pm_resume(ctx->accel_dev, "accel0");
+	accel_set_odr(ctx->accel_dev, SENSOR_ODR_ACTIVE_HZ);
+	fir_channel_init(&ctx->ay);
+#elif defined(MOTION_HAS_ACCEL_DEV)
+	sensor_pm_suspend(ctx->accel_dev, "accel0");
+#endif
+
+#if defined(MOTION_USE_MAGN)
+	sensor_pm_resume(ctx->magn_dev, "magn0");
+	k_sleep(K_MSEC(MAGN_WAKEUP_DELAY_MS));
+	fir_channel_init(&ctx->mx);
+	fir_channel_init(&ctx->my);
+#endif
+
+	ctx->tick_count = 0U;
+	ctx->last_activity_ms = k_uptime_get();
+	LOG_INF("Power state: ACTIVE");
+}
+
+static enum smf_state_result state_active_run(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+	if (atomic_get(&ctx->connected) == 0) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_DISCONNECTED]);
+		return SMF_EVENT_HANDLED;
+	}
+
+	(void)k_sem_take(&ctx->wake_sem, K_MSEC(SAMPLE_PERIOD_MS));
+
+	if (atomic_get(&ctx->connected) == 0) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_DISCONNECTED]);
+		return SMF_EVENT_HANDLED;
+	}
+
+#if defined(MOTION_USE_ACCEL)
+	motion_sample_accel(ctx);
+#endif
+#if defined(MOTION_USE_MAGN)
+	motion_sample_magn(ctx);
+	if (motion_button_a_pressed(ctx)) {
+		if (ctx->mx.primed && ctx->my.primed) {
+			ctx->yaw_ref_rad = atan2f(ctx->my.last_out, ctx->mx.last_out);
+			ctx->yaw_ref_set = true;
+			ctx->cutoff_valid = false;
+			LOG_INF("Yaw reference re-zeroed");
+		}
+		ctx->last_activity_ms = k_uptime_get();
+	}
+#endif
+
+	ctx->tick_count++;
+	if (ctx->tick_count >= UPDATE_DIVIDER) {
+		ctx->tick_count = 0U;
+		if (motion_publish_midi(ctx)) {
+			ctx->last_activity_ms = k_uptime_get();
+		}
+	}
+
+	if (IDLE_TIMEOUT_MS > 0 && (k_uptime_get() - ctx->last_activity_ms) >= IDLE_TIMEOUT_MS) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_IDLE]);
+	}
+
+	return SMF_EVENT_HANDLED;
+}
+
+static void state_idle_entry(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+#if defined(MOTION_HAS_MAGN_DEV)
+	sensor_pm_suspend(ctx->magn_dev, "magn0");
+#endif
+#if defined(MOTION_HAS_ACCEL_DEV)
+	sensor_pm_resume(ctx->accel_dev, "accel0");
+	accel_set_odr(ctx->accel_dev, SENSOR_ODR_IDLE_HZ);
+	ctx->idle_ref_valid = false;
+	LOG_INF("Power state: IDLE (magnetometer suspended, accel at %d Hz)", SENSOR_ODR_IDLE_HZ);
+#else
+	LOG_INF("Power state: IDLE (sensors suspended)");
+#endif
+}
+
+static enum smf_state_result state_idle_run(void *obj)
+{
+	struct motion_ctrl_ctx *ctx = (struct motion_ctrl_ctx *)obj;
+
+	if (atomic_get(&ctx->connected) == 0) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_DISCONNECTED]);
+		return SMF_EVENT_HANDLED;
+	}
+
+	(void)k_sem_take(&ctx->wake_sem, K_MSEC(IDLE_POLL_PERIOD_MS));
+
+	if (atomic_get(&ctx->connected) == 0) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_DISCONNECTED]);
+		return SMF_EVENT_HANDLED;
+	}
+
+#if defined(MOTION_USE_MAGN)
+	if (motion_button_a_pressed(ctx)) {
+		ctx->rezero_on_wake = true;
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_ACTIVE]);
+		return SMF_EVENT_HANDLED;
+	}
+#endif
+
+#if defined(MOTION_HAS_ACCEL_DEV)
+	if (motion_accel_detected_wake(ctx)) {
+		smf_set_state(SMF_CTX(ctx), &motion_states[STATE_ACTIVE]);
+		return SMF_EVENT_HANDLED;
+	}
+#endif
+
+	return SMF_EVENT_HANDLED;
+}
+
+static const struct smf_state motion_states[] = {
+	[STATE_DISCONNECTED] = SMF_CREATE_STATE(state_disconnected_entry, state_disconnected_run,
+						state_disconnected_exit, NULL, NULL),
+	[STATE_ACTIVE] = SMF_CREATE_STATE(state_active_entry, state_active_run, NULL, NULL, NULL),
+	[STATE_IDLE] = SMF_CREATE_STATE(state_idle_entry, state_idle_run, NULL, NULL, NULL),
+};
 
 static void adv_start_work_handler(struct k_work *work)
 {
@@ -406,14 +731,43 @@ static void adv_start_work_handler(struct k_work *work)
 
 	ARG_UNUSED(work);
 
-	err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ble_midi_ad, ARRAY_SIZE(ble_midi_ad),
-			      ble_midi_sd, ARRAY_SIZE(ble_midi_sd));
-	if (err != 0 && err != -EALREADY) {
-		LOG_ERR("Advertising start failed (%d)", err);
+	if (atomic_get(&ctrl_ctx.connected) != 0) {
 		return;
 	}
 
-	LOG_INF("Advertising as '%s' (BLE-MIDI)", CONFIG_BT_DEVICE_NAME);
+	err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ble_midi_ad, ARRAY_SIZE(ble_midi_ad),
+			      ble_midi_sd, ARRAY_SIZE(ble_midi_sd));
+	if (err == 0) {
+		LOG_INF("Advertising as '%s' (fast interval)", CONFIG_BT_DEVICE_NAME);
+		(void)k_work_reschedule(&ctrl_ctx.adv_slow_work, ADV_FAST_DURATION);
+	} else if (err != -EALREADY) {
+		LOG_ERR("Fast advertising start failed (%d)", err);
+	}
+}
+
+static void adv_slow_work_handler(struct k_work *work)
+{
+	int err;
+
+	ARG_UNUSED(work);
+
+	if (atomic_get(&ctrl_ctx.connected) != 0) {
+		return;
+	}
+
+	(void)bt_le_adv_stop();
+
+	if (atomic_get(&ctrl_ctx.connected) != 0) {
+		return;
+	}
+
+	err = bt_le_adv_start(&ble_midi_adv_slow, ble_midi_ad, ARRAY_SIZE(ble_midi_ad),
+			      ble_midi_sd, ARRAY_SIZE(ble_midi_sd));
+	if (err == 0) {
+		LOG_INF("Advertising switched to slow interval");
+	} else if (err != -EALREADY) {
+		LOG_ERR("Slow advertising start failed (%d)", err);
+	}
 }
 
 static void bt_connected_cb(struct bt_conn *conn, uint8_t err)
@@ -422,12 +776,15 @@ static void bt_connected_cb(struct bt_conn *conn, uint8_t err)
 
 	if (err != 0U) {
 		LOG_ERR("BLE connection failed (err=0x%02x)", err);
-		k_work_reschedule(&ctrl_ctx.adv_work, ADV_RESTART_DELAY);
+		(void)k_work_reschedule(&ctrl_ctx.adv_work, ADV_RESTART_DELAY);
 		return;
 	}
 
 	atomic_set(&ctrl_ctx.connected, 1);
 	atomic_set(&ctrl_ctx.reset_tracking, 1);
+	(void)k_work_cancel_delayable(&ctrl_ctx.adv_work);
+	(void)k_work_cancel_delayable(&ctrl_ctx.adv_slow_work);
+	k_sem_give(&ctrl_ctx.wake_sem);
 	LOG_INF("BLE Central connected");
 }
 
@@ -438,7 +795,7 @@ static void bt_disconnected_cb(struct bt_conn *conn, uint8_t reason)
 	LOG_INF("BLE Central disconnected (reason=0x%02x)", reason);
 	atomic_set(&ctrl_ctx.connected, 0);
 	atomic_set(&ctrl_ctx.reset_tracking, 1);
-	k_work_reschedule(&ctrl_ctx.adv_work, ADV_RESTART_DELAY);
+	k_sem_give(&ctrl_ctx.wake_sem);
 }
 
 BT_CONN_CB_DEFINE(motion_conn_cbs) = {
@@ -451,11 +808,10 @@ int main(void)
 	const struct device *midi_dev = DEVICE_DT_GET(MIDI_BLE_NODE);
 #if defined(MOTION_USE_MAGN)
 	struct sensor_value odr = {
-		.val1 = SENSOR_ODR_HZ,
+		.val1 = SENSOR_ODR_ACTIVE_HZ,
 		.val2 = 0,
 	};
 #endif
-	uint32_t tick_count = 0U;
 	int err;
 
 	if (!device_is_ready(midi_dev)) {
@@ -463,7 +819,7 @@ int main(void)
 		return -ENODEV;
 	}
 
-#if defined(MOTION_USE_ACCEL)
+#if defined(MOTION_HAS_ACCEL_DEV)
 	ctrl_ctx.accel_dev = DEVICE_DT_GET(ACCEL_NODE);
 	if (!device_is_ready(ctrl_ctx.accel_dev)) {
 		LOG_ERR("Accelerometer device not ready");
@@ -471,17 +827,19 @@ int main(void)
 	}
 #endif
 
-#if defined(MOTION_USE_MAGN)
+#if defined(MOTION_HAS_MAGN_DEV)
 	ctrl_ctx.magn_dev = DEVICE_DT_GET(MAGN_NODE);
 	if (!device_is_ready(ctrl_ctx.magn_dev)) {
 		LOG_ERR("Magnetometer device not ready");
 		return -ENODEV;
 	}
+#endif
 
+#if defined(MOTION_USE_MAGN)
 	err = sensor_attr_set(ctrl_ctx.magn_dev, SENSOR_CHAN_MAGN_XYZ,
 			      SENSOR_ATTR_SAMPLING_FREQUENCY, &odr);
 	if (err != 0) {
-		LOG_WRN("Failed to set magnetometer ODR to %d Hz (%d)", SENSOR_ODR_HZ, err);
+		LOG_WRN("Failed to set magnetometer ODR to %d Hz (%d)", SENSOR_ODR_ACTIVE_HZ, err);
 	}
 
 #if DT_NODE_HAS_STATUS_OKAY(BTN_A_NODE)
@@ -499,17 +857,11 @@ int main(void)
 		return err;
 	}
 
-#if defined(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL)
-	fir_channel_init(&ctrl_ctx.ay);
-#endif
-#if defined(MOTION_USE_MAGN)
-	fir_channel_init(&ctrl_ctx.mx);
-	fir_channel_init(&ctrl_ctx.my);
-#endif
-
+	k_sem_init(&ctrl_ctx.wake_sem, 0, 1);
 	atomic_set(&ctrl_ctx.connected, 0);
 	atomic_set(&ctrl_ctx.reset_tracking, 1);
 	k_work_init_delayable(&ctrl_ctx.adv_work, adv_start_work_handler);
+	k_work_init_delayable(&ctrl_ctx.adv_slow_work, adv_slow_work_handler);
 
 	err = bt_enable(NULL);
 	if (err != 0) {
@@ -526,35 +878,23 @@ int main(void)
 
 #if defined(CONFIG_MIDI_BLE_MOTION_FILTER_CUTOFF)
 	LOG_INF("BLE-MIDI motion controller ready on channel %" PRIu8
-		" (mod=%d cutoff=CC%" PRIu8 ")",
+		" (mod=%d cutoff=CC%" PRIu8 " idle=%ds)",
 		midi_port_get_channel(&ctrl_ctx.port),
 		IS_ENABLED(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL),
-		MIDI_CC_FILTER_CUTOFF);
+		MIDI_CC_FILTER_CUTOFF,
+		CONFIG_MIDI_BLE_MOTION_IDLE_TIMEOUT_S);
 #else
 	LOG_INF("BLE-MIDI motion controller ready on channel %" PRIu8
-		" (mod=%d cutoff=off)",
+		" (mod=%d cutoff=off idle=%ds)",
 		midi_port_get_channel(&ctrl_ctx.port),
-		IS_ENABLED(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL));
+		IS_ENABLED(CONFIG_MIDI_BLE_MOTION_MOD_WHEEL),
+		CONFIG_MIDI_BLE_MOTION_IDLE_TIMEOUT_S);
 #endif
 
-	k_work_schedule(&ctrl_ctx.adv_work, K_NO_WAIT);
+	smf_set_initial(SMF_CTX(&ctrl_ctx), &motion_states[STATE_DISCONNECTED]);
 
 	while (true) {
-		k_sleep(K_MSEC(SAMPLE_PERIOD_MS));
-
-#if defined(MOTION_USE_ACCEL)
-		motion_sample_accel(&ctrl_ctx);
-#endif
-#if defined(MOTION_USE_MAGN)
-		motion_sample_magn(&ctrl_ctx);
-		motion_poll_rezero_button(&ctrl_ctx);
-#endif
-
-		tick_count++;
-		if (tick_count >= UPDATE_DIVIDER) {
-			tick_count = 0U;
-			motion_publish_midi(&ctrl_ctx);
-		}
+		(void)smf_run_state(SMF_CTX(&ctrl_ctx));
 	}
 
 	return 0;
