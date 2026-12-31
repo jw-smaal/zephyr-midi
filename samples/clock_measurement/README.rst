@@ -138,7 +138,7 @@ Notes:
 - The BLE-MIDI rows were measured at 110 BPM with an iOS Central bridged to
   DIN MIDI OUT via ``samples/midi_ble`` on ``frdm_mcxw72``,
   ``nrf52dk/nrf52832``, and ``nrf5340dk/nrf5340/cpuapp``. With
-  ``CONFIG_MIDI_BLE_RX_PLAYOUT=y`` (25 ms lookahead), clean 8-bar windows on
+  ``CONFIG_BT_MIDI_RX_PLAYOUT=y`` (25 ms lookahead), clean 8-bar windows on
   all three boards sit at the 1 ms quantisation floor of RP-052 timestamps
   (~426--447 us RMS; theoretical floor ~445 us at 110 BPM); isolated RF
   retransmissions exceeding 25 ms cause a single-pulse excursion (up to

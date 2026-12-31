@@ -5,19 +5,28 @@ Zephyr module for building MIDI 1.0 serial (DIN / UART) and Bluetooth LE
 (BLE-MIDI) instruments, controllers, monitors, bridges, and clock devices
 using Zephyr's Universal MIDI Packet (``struct midi_ump``) types.
 
+.. note::
+
+   This module is experimental and under active development whilst its
+   components are being upstreamed to Zephyr RTOS. Public headers, APIs,
+   Kconfig options, devicetree bindings, and directory paths are subject to
+   change without notice as upstream reviews progress.
+
 Module Components
 -----------------
 
-* **DIN / UART MIDI driver** (``drivers/midi``): Send and receive MIDI 1.0
-  messages over a 31250 baud UART using ``<zephyr/drivers/midi.h>``.
-* **BLE-MIDI 1.0 peripheral driver** (``drivers/midi``): Send and receive
-  MIDI 1.0 messages over Bluetooth LE (MMA/AMEI RP-052) using the same
-  ``<zephyr/drivers/midi.h>`` API, with ISR-safe transmit queues, packet
-  packing up to the link MTU, and an optional RX timestamp playout buffer
-  (``CONFIG_MIDI_BLE_RX_PLAYOUT``) with clock-skew tracking.
-* **BLE-MIDI 1.0 packet codec** (``lib/ble_midi``): Encode and decode BLE-MIDI
-  packets (13-bit timestamps, running status, and multi-packet SysEx) to and
-  from ``struct midi_ump`` using ``<zephyr/audio/ble_midi.h>``.
+* **DIN / UART MIDI transport** (``subsys/midi``): Send and receive MIDI 1.0
+  messages over a 31250 baud UART using ``<zephyr/midi/midi.h>``.
+* **BLE-MIDI 1.0 GATT service and transport**
+  (``subsys/bluetooth/services/midi``, ``subsys/midi``): Send and receive
+  MIDI 1.0 messages over Bluetooth LE (MMA/AMEI RP-052) directly via
+  ``<zephyr/bluetooth/services/midi.h>`` or through the generic
+  ``<zephyr/midi/midi.h>`` API, with ISR-safe transmit queues, packet
+  coalescing up to the link MTU, and an optional RX timestamp playout buffer
+  (``CONFIG_BT_MIDI_RX_PLAYOUT``) with clock-skew tracking.
+* **BLE-MIDI 1.0 packet framing** (``lib/ble_midi``): Encode and decode
+  BLE-MIDI packets (13-bit timestamps, running status, and multi-packet
+  SysEx) to and from ``struct midi_ump`` using ``<zephyr/audio/ble_midi.h>``.
 * **MIDI 1.0 byte-stream translation** (``lib/midi2``): Translate between
   serial MIDI 1.0 byte streams (running status, interleaved System Real-Time,
   System Common, and SysEx) and ``struct midi_ump`` packets using
@@ -26,8 +35,9 @@ Module Components
   packets (from UART, BLE-MIDI, USB MIDI, or network MIDI) to per-message
   application callbacks using ``<zephyr/audio/midi_msg.h>``.
 * **Port-oriented MIDI 1.0 helpers** (``<zephyr/audio/midi_port.h>``): Inline
-  wrappers for sending Channel Voice and System Real-Time messages on a bound
-  ``struct midi_port`` using MIDI channels 1 to 16.
+  wrappers for sending Channel Voice (including 14-bit Control Change pairs)
+  and System Real-Time messages on a bound ``struct midi_port`` using MIDI
+  channels 1 to 16.
 * **MIDI clock generators and tempo trackers** (``drivers/midi_clock``):
   Generate 24 PPQN master clocks or measure external MIDI clock tempo and
   timing jitter using hardware counters via ``<zephyr/drivers/midi_clock/*.h>``.
@@ -92,10 +102,12 @@ Quick Start
           };
       };
 
-2. **Kconfig** (``prj.conf``): enable the MIDI driver and UART transport:
+2. **Kconfig** (``prj.conf``): enable serial support and the MIDI subsystem
+   with its UART transport:
 
    .. code-block:: ini
 
+      CONFIG_SERIAL=y
       CONFIG_MIDI=y
       CONFIG_MIDI_UART=y
 
@@ -170,7 +182,7 @@ Samples
 Per-sample build and flash commands are documented in each sample's
 ``README.rst``.
 
-Driver and clock samples (hardware-verified on ``frdm_mcxc242``,
+Transport and clock samples (hardware-verified on ``frdm_mcxc242``,
 ``frdm_mcxc444``, ``frdm_mcxe31b``, ``frdm_mcxn947/mcxn947/cpu0``, and
 ``frdm_rw612``):
 
@@ -196,6 +208,9 @@ Application samples:
   targeting small-footprint MCUs (``frdm_mcxc242``).
 * ``samples/midi_ble_microbit``: BLE-MIDI 1.0 monophonic piezo speaker sample
   using ``midi_freq_table`` (hardware-verified on ``bbc_microbit_v2``).
+* ``samples/midi_ble_microbit_motion``: BLE-MIDI 1.0 single-CC motion
+  controller (7-bit or 14-bit CC) using the onboard accelerometer with
+  SMF power management (``bbc_microbit_v2``).
 
 Hardware Showcase
 -----------------
@@ -234,17 +249,18 @@ from the ``zephyr-midi`` repository directory using Twister:
 
    west twister -T tests -p qemu_cortex_m3 -p qemu_cortex_m0 --integration
 
-To run a single test suite (for example, the UART driver tests):
+To run a single test suite (for example, the UART transport tests):
 
 .. code-block:: console
 
-   west twister -T tests/drivers/midi_uart -p qemu_cortex_m3
+   west twister -T tests/subsys/midi/midi_uart -p qemu_cortex_m3
 
 Future Work
 -----------
 
 * **Shared RX playout for packetised MIDI transports (including optional
-  Network MIDI 2.0 JR)**: ``drivers/midi/midi_ble_playout.c`` implements a
+  Network MIDI 2.0 JR)**: ``subsys/bluetooth/services/midi/midi_playout.c``
+  implements a
   fixed-lookahead RX playout buffer with minimum-offset and first-order
   clock-skew tracking for RP-052 13-bit (1 kHz) timestamps. Jitter Reduction
   (``UMP_MT_UTILITY`` JR Clock / JR Timestamp) is optional in the Network
