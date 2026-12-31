@@ -25,10 +25,10 @@
 #include <zephyr/audio/midi.h>
 #include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/serial/uart_emul.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 

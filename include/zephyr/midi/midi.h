@@ -5,7 +5,7 @@
 
 /**
  * @file midi.h
- * @brief Generic MIDI device driver interface.
+ * @brief Generic MIDI interface.
  * @ingroup midi_interface
  *
  * Defines a transport-independent Zephyr device API exchanging Universal MIDI
@@ -15,8 +15,8 @@
  * @date 2026-12-05
  */
 
-#ifndef ZEPHYR_INCLUDE_DRIVERS_MIDI_H_
-#define ZEPHYR_INCLUDE_DRIVERS_MIDI_H_
+#ifndef ZEPHYR_INCLUDE_MIDI_MIDI_H_
+#define ZEPHYR_INCLUDE_MIDI_MIDI_H_
 
 #include <errno.h>
 #include <stdint.h>
@@ -30,8 +30,8 @@ extern "C" {
 #endif
 
 /**
- * @defgroup midi_interface MIDI Driver Interface
- * @ingroup io_interfaces
+ * @defgroup midi_interface MIDI Interface
+ * @ingroup connectivity
  * @since 4.6
  * @version 0.1.0
  * @{
@@ -265,4 +265,4 @@ static inline int midi_reset_stats(const struct device *dev)
 }
 #endif
 
-#endif /* ZEPHYR_INCLUDE_DRIVERS_MIDI_H_ */
+#endif /* ZEPHYR_INCLUDE_MIDI_MIDI_H_ */

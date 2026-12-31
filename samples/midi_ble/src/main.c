@@ -38,10 +38,10 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/sys/atomic.h>
 
 #if defined(CONFIG_SETTINGS)

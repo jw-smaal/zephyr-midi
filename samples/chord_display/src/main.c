@@ -15,7 +15,7 @@
 #include <zephyr/device.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/audio/midi_msg.h>
-#include <zephyr/drivers/midi.h>
+#include <zephyr/midi/midi.h>
 #include "chord_detector.h"
 #include "display.h"
 

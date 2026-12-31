@@ -5,6 +5,8 @@ config MIDI_BLE_SAMPLE_UART_BRIDGE
 	bool "Bridge BLE-MIDI bidirectionally with MIDI UART"
 	default y
 	depends on DT_HAS_ZEPHYR_MIDI_UART_ENABLED
+	depends on MIDI
+	depends on SERIAL && SERIAL_SUPPORT_INTERRUPT
 	select MIDI_UART
 	select MIDI_UART_RX_THREAD
 	help

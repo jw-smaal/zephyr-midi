@@ -5,7 +5,7 @@ Overview
 --------
 
 Minimal sample demonstrating the ``zephyr,midi-uart`` driver and
-``<zephyr/drivers/midi.h>`` API. Every Universal MIDI Packet received on the
+``<zephyr/midi/midi.h>`` API. Every Universal MIDI Packet received on the
 ``midi0`` MIDI IN port (UART RX) is forwarded to the ``midi0`` MIDI OUT port
 (UART TX), acting as a pass-through (software MIDI THRU); transmission errors
 are logged to the console.

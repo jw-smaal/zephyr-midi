@@ -20,9 +20,9 @@
 
 #include <zephyr/audio/midi.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/midi/midi.h>
 
 LOG_MODULE_REGISTER(midi_uart_thru, LOG_LEVEL_INF);
 

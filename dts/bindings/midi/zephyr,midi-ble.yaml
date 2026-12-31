@@ -3,7 +3,7 @@
 
 description: |
   BLE-MIDI 1.0 (MMA/AMEI RP-052) peripheral device exposing the generic Zephyr
-  MIDI driver API (include/zephyr/drivers/midi.h).
+  MIDI subsystem API (include/zephyr/midi/midi.h).
 
 compatible: "zephyr,midi-ble"
 

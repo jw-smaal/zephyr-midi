@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 tests:
-  midi.drivers.midi_uart:
+  subsys.midi.midi_uart:
     tags:
+      - subsys
       - midi
     platform_allow:
       - qemu_cortex_m3
@@ -12,8 +13,9 @@ tests:
     integration_platforms:
       - qemu_cortex_m3
 
-  midi.drivers.midi_uart.rx_thread:
+  subsys.midi.midi_uart.rx_thread:
     tags:
+      - subsys
       - midi
     platform_allow:
       - qemu_cortex_m3

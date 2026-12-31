@@ -9,7 +9,7 @@
  *
  * Adapts the Bluetooth LE MIDI 1.0 service
  * (``<zephyr/bluetooth/services/midi.h>``) to the transport-independent Zephyr
- * MIDI driver API (``<zephyr/drivers/midi.h>``) for ``zephyr,midi-ble``
+ * MIDI subsystem API (``<zephyr/midi/midi.h>``) for ``zephyr,midi-ble``
  * devicetree nodes.
  *
  * Because RP-052 defines a single fixed GATT service and characteristic UUID
@@ -28,9 +28,9 @@
 
 #include <zephyr/bluetooth/services/midi.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/midi/midi.h>
 
 LOG_MODULE_REGISTER(midi_ble, CONFIG_MIDI_LOG_LEVEL);
 

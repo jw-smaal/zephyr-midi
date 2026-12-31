@@ -24,7 +24,7 @@
 
 #include <zephyr/audio/midi.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/midi.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/sys/util.h>
 
 #ifdef __cplusplus

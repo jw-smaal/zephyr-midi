@@ -21,8 +21,8 @@
 #include <zephyr/audio/midi.h>
 #include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/kernel.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/sys/printk.h>
 
 struct dump_ctx {

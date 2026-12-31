@@ -5,7 +5,7 @@
 
 /**
  * @file midi_uart.c
- * @brief Interrupt-driven MIDI 1.0 UART device driver.
+ * @brief Interrupt-driven MIDI 1.0 UART transport.
  *
  * Decouples real-time serial reception from parsing via a minimal UART ISR
  * feeding a per-instance ``k_msgq``. Transmit uses a priority ring buffer for
@@ -24,10 +24,10 @@
 
 #include <zephyr/audio/midi1_ump.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/ring_buffer.h>
 
@@ -119,6 +119,9 @@ static void midi_uart_isr(const struct device *uart_dev, void *user_data)
 	uint8_t rx_byte;
 
 	uart_irq_update(uart_dev);
+	if (uart_irq_is_pending(uart_dev) <= 0) {
+		return;
+	}
 
 	if (uart_irq_tx_ready(uart_dev) > 0) {
 		k_spinlock_key_t key;
@@ -183,6 +186,13 @@ static int midi_uart_send_realtime(const struct device *dev, const struct midi_u
 		return len;
 	}
 
+	key = k_spin_lock(&data->tx_irq_lock);
+	if (ring_buf_space_get(&data->tx_rt_ringbuf) < (uint32_t)len) {
+		atomic_inc(&data->tx_rt_overruns);
+		k_spin_unlock(&data->tx_irq_lock, key);
+		return -ENOBUFS;
+	}
+
 	/*
 	 * Flag the TX state reset before the byte becomes visible to the ISR so
 	 * that a concurrent midi_uart_send() cannot encode with stale running
@@ -192,16 +202,9 @@ static int midi_uart_send_realtime(const struct device *dev, const struct midi_u
 		atomic_set(&data->tx_reset_pending, 1);
 	}
 
-	key = k_spin_lock(&data->tx_irq_lock);
-	if (ring_buf_space_get(&data->tx_rt_ringbuf) < (uint32_t)len) {
-		atomic_inc(&data->tx_rt_overruns);
-		k_spin_unlock(&data->tx_irq_lock, key);
-		return -ENOBUFS;
-	}
-
 	ring_buf_put(&data->tx_rt_ringbuf, &rt_byte, (uint32_t)len);
-	uart_irq_tx_enable(cfg->uart);
 	k_spin_unlock(&data->tx_irq_lock, key);
+	uart_irq_tx_enable(cfg->uart);
 
 	return 0;
 }
@@ -258,8 +261,8 @@ static int midi_uart_send(const struct device *dev, const struct midi_ump ump)
 	}
 
 	ring_buf_put(&data->tx_ringbuf, wire_buf, (uint32_t)len);
-	uart_irq_tx_enable(cfg->uart);
 	k_spin_unlock(&data->tx_irq_lock, key);
+	uart_irq_tx_enable(cfg->uart);
 
 	/* Commit running status and SysEx state only after atomic enqueue. */
 	data->tx_ump = next_tx;
@@ -365,7 +368,7 @@ static int midi_uart_init(const struct device *dev)
 	int ret;
 
 	if (!device_is_ready(cfg->uart)) {
-		LOG_ERR("Parent UART device is not ready");
+		LOG_ERR_DEVICE_NOT_READY(cfg->uart);
 		return -ENODEV;
 	}
 

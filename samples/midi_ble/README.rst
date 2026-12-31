@@ -5,7 +5,7 @@ Overview
 ********
 
 Exposes a BLE-MIDI 1.0 (MMA/AMEI RP-052) peripheral over Bluetooth LE using
-the generic Zephyr MIDI driver API (``<zephyr/drivers/midi.h>``).
+the generic Zephyr MIDI subsystem API (``<zephyr/midi/midi.h>``).
 
 - **Advertising**: Advertises the standard BLE-MIDI Service UUID
   (``03B80E5A-EDE8-4B33-A751-6CE34EC4C700``) and restarts advertising

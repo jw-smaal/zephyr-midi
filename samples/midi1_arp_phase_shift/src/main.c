@@ -14,7 +14,7 @@
 #include <zephyr/device.h>
 #include <zephyr/audio/midi_msg.h>
 #include <zephyr/audio/midi_port.h>
-#include <zephyr/drivers/midi.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/drivers/midi_clock/midi_clock_gen.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/input/input.h>

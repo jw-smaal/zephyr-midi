@@ -2,18 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 menuconfig MIDI
-	bool "MIDI device drivers"
+	bool "MIDI support"
 	help
-	  Enable MIDI device driver support.
+	  Enable MIDI subsystem support.
 
 if MIDI
 
 config MIDI_INIT_PRIORITY
-	int "MIDI device driver init priority"
+	int "MIDI device init priority"
 	default 80
 	help
-	  Device initialization priority for MIDI drivers. Must be higher
-	  (later) than the underlying transport driver priority.
+	  Device initialization priority for MIDI transport instances. Must be
+	  higher (later) than the underlying transport driver priority.
 
 module = MIDI
 module-str = midi

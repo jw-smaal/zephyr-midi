@@ -27,10 +27,10 @@
 #include <zephyr/bluetooth/services/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/midi1/note.h>
 
 #if defined(CONFIG_SETTINGS)

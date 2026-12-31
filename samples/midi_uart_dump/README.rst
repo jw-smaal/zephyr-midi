@@ -5,7 +5,7 @@ Overview
 --------
 
 Minimal sample demonstrating the ``zephyr,midi-uart`` driver and
-``<zephyr/drivers/midi.h>`` API. Each received MIDI 1.0 message (excluding
+``<zephyr/midi/midi.h>`` API. Each received MIDI 1.0 message (excluding
 System Real-Time bytes ``0xF8`` to ``0xFF``) is printed as hexadecimal wire
 bytes on the board console.
 

@@ -36,11 +36,11 @@
 #include <zephyr/bluetooth/services/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/math/interpolation.h>
+#include <zephyr/midi/midi.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/smf.h>
 #include <zephyr/sys/atomic.h>

@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config MIDI_BLE
-	bool "BLE-MIDI 1.0 peripheral driver"
+	bool "BLE-MIDI 1.0 peripheral transport"
 	default y
 	depends on DT_HAS_ZEPHYR_MIDI_BLE_ENABLED
 	depends on BT_PERIPHERAL
 	select BT_MIDI
 	help
-	  Enable the generic Zephyr MIDI device driver wrapper around the
+	  Enable the generic Zephyr MIDI subsystem wrapper around the
 	  Bluetooth LE MIDI 1.0 (MMA/AMEI RP-052) GATT service for
 	  zephyr,midi-ble devicetree nodes.

@@ -20,11 +20,11 @@
 #include <zephyr/audio/midi.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
-#include <zephyr/drivers/midi.h>
 #include <zephyr/drivers/midi_clock/midi_clock_gen.h>
 #include <zephyr/drivers/midi_clock/midi_clock_math.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/midi/midi.h>
 
 LOG_MODULE_REGISTER(midi_clock_gen_sample, LOG_LEVEL_INF);
 
