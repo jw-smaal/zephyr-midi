@@ -46,6 +46,7 @@
  */
 
 #include <errno.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -70,9 +71,15 @@ LOG_MODULE_REGISTER(bt_midi, CONFIG_BT_MIDI_LOG_LEVEL);
 
 #define BT_MIDI_GATT_CHAR_ATTR_IDX       1U
 #define BT_MIDI_SUPERVISION_TIMEOUT_10MS 400U
+#define BT_MIDI_CONN_US_PER_MS           1000U
+#define BT_MIDI_CONN_FRAC_DIV            10U
+#define BT_MIDI_SUPERVISION_UNIT_MS      10U
 #define BT_MIDI_TX_WORK_MAX_LOOPS        8U
 #define BT_MIDI_TX_RETRY_MS              5U
 #define BT_MIDI_UMP_GROUP_MAX            15U
+
+BUILD_ASSERT(CONFIG_BT_MIDI_CONN_INTERVAL_MIN <= CONFIG_BT_MIDI_CONN_INTERVAL_MAX,
+	     "CONFIG_BT_MIDI_CONN_INTERVAL_MIN must not exceed CONFIG_BT_MIDI_CONN_INTERVAL_MAX");
 
 #if defined(CONFIG_BT_MIDI_ENCRYPT)
 #define BT_MIDI_GATT_PERMS (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT)
@@ -462,6 +469,27 @@ static void bt_midi_reset_session(struct bt_midi_ctx *ctx)
 	k_mutex_unlock(&ctx->tx_lock);
 }
 
+static void bt_midi_log_conn_params(const char *event, uint32_t interval_us,
+				    uint16_t latency, uint16_t timeout)
+{
+	uint32_t ms = interval_us / BT_MIDI_CONN_US_PER_MS;
+	uint32_t frac = (interval_us % BT_MIDI_CONN_US_PER_MS) / BT_MIDI_CONN_FRAC_DIV;
+	uint32_t timeout_ms = (uint32_t)timeout * BT_MIDI_SUPERVISION_UNIT_MS;
+
+	LOG_INF("BLE-MIDI %s (interval %" PRIu32 ".%02" PRIu32
+		" ms, latency %u, timeout %" PRIu32 " ms)",
+		event, ms, frac, latency, timeout_ms);
+
+#if defined(CONFIG_BT_MIDI_RX_PLAYOUT)
+	if (interval_us > ((uint32_t)CONFIG_BT_MIDI_RX_PLAYOUT_LOOKAHEAD_MS *
+			   BT_MIDI_CONN_US_PER_MS)) {
+		LOG_WRN("BLE-MIDI interval (%" PRIu32 ".%02" PRIu32
+			" ms) exceeds RX playout lookahead (%u ms)",
+			ms, frac, CONFIG_BT_MIDI_RX_PLAYOUT_LOOKAHEAD_MS);
+	}
+#endif
+}
+
 static void bt_midi_connected(struct bt_conn *conn, uint8_t err)
 {
 	struct bt_midi_ctx *ctx = &bt_midi_ctx;
@@ -491,8 +519,9 @@ static void bt_midi_connected(struct bt_conn *conn, uint8_t err)
 	k_spin_unlock(&ctx->conn_lock, key);
 
 	bt_midi_reset_session(ctx);
+	bt_midi_log_conn_params("connected", info.le.interval_us, info.le.latency, info.le.timeout);
 
-	/* RP-052 §4: Request a connection interval of 15 ms or less. */
+	/* RP-052 §4: Request the configured low-latency connection interval. */
 	ret = bt_conn_le_param_update(conn, &param);
 	if (ret != 0 && ret != -EALREADY) {
 		LOG_DBG("BLE-MIDI conn param update request returned %d", ret);
@@ -523,9 +552,52 @@ static void bt_midi_disconnected(struct bt_conn *conn, uint8_t reason)
 	bt_midi_reset_session(ctx);
 }
 
+static void bt_midi_le_param_updated(struct bt_conn *conn, uint16_t interval,
+				     uint16_t latency, uint16_t timeout)
+{
+	struct bt_midi_ctx *ctx = &bt_midi_ctx;
+	k_spinlock_key_t key;
+	bool active;
+
+	key = k_spin_lock(&ctx->conn_lock);
+	active = (ctx->conn == conn);
+	k_spin_unlock(&ctx->conn_lock, key);
+
+	if (!active) {
+		return;
+	}
+
+	bt_midi_log_conn_params("conn params updated",
+				BT_CONN_INTERVAL_TO_US((uint32_t)interval),
+				latency, timeout);
+}
+
+#if defined(CONFIG_BT_USER_CONN_PARAM_REJECTED)
+static void bt_midi_le_param_update_rejected(struct bt_conn *conn, uint8_t hci_err)
+{
+	struct bt_midi_ctx *ctx = &bt_midi_ctx;
+	k_spinlock_key_t key;
+	bool active;
+
+	key = k_spin_lock(&ctx->conn_lock);
+	active = (ctx->conn == conn);
+	k_spin_unlock(&ctx->conn_lock, key);
+
+	if (!active) {
+		return;
+	}
+
+	LOG_WRN("BLE-MIDI conn param update rejected (err=0x%02x)", hci_err);
+}
+#endif
+
 BT_CONN_CB_DEFINE(bt_midi_conn_cb) = {
 	.connected = bt_midi_connected,
 	.disconnected = bt_midi_disconnected,
+	.le_param_updated = bt_midi_le_param_updated,
+#if defined(CONFIG_BT_USER_CONN_PARAM_REJECTED)
+	.le_param_update_rejected = bt_midi_le_param_update_rejected,
+#endif
 };
 
 BT_GATT_SERVICE_DEFINE(bt_midi_svc,

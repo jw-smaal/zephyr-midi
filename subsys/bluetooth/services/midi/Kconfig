@@ -54,7 +54,8 @@ config BT_MIDI_RX_PLAYOUT_LOOKAHEAD_MS
 	help
 	  Fixed lookahead delay applied when scheduling incoming BLE-MIDI
 	  messages. Values of 20 to 25 ms absorb normal 15 ms connection
-	  intervals; 35 to 45 ms also absorb single RF retransmissions.
+	  intervals; 35 to 45 ms also absorb single RF retransmissions or a
+	  30 ms connection interval.
 
 config BT_MIDI_RX_PLAYOUT_QUEUE_SIZE
 	int "RX timestamp playout queue size (packets)"
@@ -68,19 +69,25 @@ config BT_MIDI_RX_PLAYOUT_QUEUE_SIZE
 
 config BT_MIDI_CONN_INTERVAL_MIN
 	int "Preferred minimum connection interval (1.25 ms units)"
-	default 6
-	range 6 12
+	default 12
+	range 6 24
 	help
 	  Minimum BLE connection interval requested on connect (units of
-	  1.25 ms). Default 6 corresponds to 7.5 ms.
+	  1.25 ms). RP-052 §4 specifies 15 ms (12 units) or less; values down
+	  to 6 (7.5 ms) are supported where the Central permits them. Default
+	  12 (15 ms) is chosen for broad interoperability (notably with iOS,
+	  which may reject requests below 15 ms).
 
 config BT_MIDI_CONN_INTERVAL_MAX
 	int "Preferred maximum connection interval (1.25 ms units)"
-	default 12
-	range 6 12
+	default 24
+	range 6 24
 	help
 	  Maximum BLE connection interval requested on connect (units of
-	  1.25 ms). RP-052 §4 specifies 15 ms (12 units) or less.
+	  1.25 ms). RP-052 §4 prefers 15 ms (12 units) or less. Default 24
+	  (30 ms) allows Centrals that require at least a 15 ms span between
+	  min and max (such as iOS) to accept the update request rather than
+	  rejecting it, whilst still allowing 15 ms to be negotiated.
 
 config BT_MIDI_TX_QUEUE_SIZE
 	int "BLE-MIDI TX UMP queue size (packets)"

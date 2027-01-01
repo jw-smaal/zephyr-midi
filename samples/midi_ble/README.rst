@@ -57,6 +57,27 @@ the generic Zephyr MIDI subsystem API (``<zephyr/midi/midi.h>``).
   and ``nrf5340dk/nrf5340/cpuapp``; UART-to-BLE clock transmit has not yet
   been measured.
 
+Connection Interval
+*******************
+
+RP-052 §4 recommends requesting a BLE connection interval of 15 ms or less,
+using the lowest interval supported by both Central and Peripheral. By
+default, ``bt_midi`` requests 15 ms to 30 ms
+(``CONFIG_BT_MIDI_CONN_INTERVAL_MIN=12``,
+``CONFIG_BT_MIDI_CONN_INTERVAL_MAX=24`` in 1.25 ms units); values down to
+``6`` (7.5 ms) can be configured in ``prj.conf`` for Centrals that accept
+shorter intervals. Note when testing against iOS: iOS may reject parameter
+update requests below 15 ms or with a min/max span smaller than 15 ms, or
+negotiate 30 ms under radio constraints.
+
+The negotiated connection interval, peripheral latency, and supervision
+timeout are logged by ``bt_midi`` on connect and on parameter updates.
+Enabling ``CONFIG_BT_USER_CONN_PARAM_REJECTED=y`` in ``prj.conf`` also logs
+parameter update rejections from the Central. If the negotiated interval
+exceeds ``CONFIG_BT_MIDI_RX_PLAYOUT_LOOKAHEAD_MS`` (default 25 ms),
+``bt_midi`` logs a warning so the lookahead can be raised (for example to
+35 to 45 ms) in ``prj.conf``.
+
 Requirements
 ************
 
